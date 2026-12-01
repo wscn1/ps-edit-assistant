@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="styles.css"></head><body>
 <div id="app"><div id="scrollArea">
-  <div class="topline"><button id="advancedToggle" class="advancedToggle" aria-label="高级应用" title="高级应用" aria-pressed="false"><img src="icons/crown.svg" alt=""></button><button id="toggleAccount" class="small">账号设置</button></div>
+  <div class="topline"><div id="advancedToggle" class="advancedToggle" role="button" tabindex="0" aria-label="高级应用" title="高级应用" aria-pressed="false"><canvas id="advancedCrown" width="48" height="48" aria-hidden="true"></canvas><span id="crownFallback" aria-hidden="true">♕</span></div><button id="toggleAccount" class="small">账号设置</button></div>
   <div id="accountPanel" class="group" style="display:none">
     <div class="accountField"><div class="fieldLabel">火山方舟 API Key</div><sp-textfield id="apiKey" aria-label="火山方舟 API Key" type="password" placeholder="用于图像编辑与生成"></sp-textfield></div>
     <div class="accountField"><div class="fieldLabel">智能超清 API Key</div><sp-textfield id="cvKey" aria-label="智能超清 API Key" type="password" placeholder="火山视觉服务 API Key"></sp-textfield></div>
@@ -57,5 +57,5 @@
     <div id="historyCount" class="sectionTitle">结果</div>
     <div id="empty" class="hint">暂无结果</div><div id="history"></div>
   </div>
-  <div class="version hint">PS编辑助手·AYU·0.8.1</div>
+  <div class="version hint">PS编辑助手·AYU·0.8.2</div>
 </div></div><script src="main.js"></script></body></html>

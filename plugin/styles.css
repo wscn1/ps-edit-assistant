@@ -16,9 +16,11 @@ button.small{height:24px;min-height:24px;padding:0 6px;}
 button.wide{display:block;width:100%;margin:6px 0;}
 .topline,.row{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;}
 .topline{justify-content:flex-end;margin-bottom:10px;}
-.advancedToggle{width:26px;min-width:26px;height:24px;min-height:24px;padding:3px;margin-right:auto;background:transparent;border-color:transparent;}
-.advancedToggle img{display:block;width:18px;height:18px;margin:auto;object-fit:contain;}
-.advancedToggle:hover,.advancedToggle[aria-pressed="true"]{background:transparent;border-color:transparent;opacity:.75;}
+.advancedToggle{display:flex;align-items:center;justify-content:center;flex:0 0 26px;width:26px;height:26px;margin-right:auto;background:transparent;border:0;border-radius:3px;cursor:pointer;color:#e3ad49;}
+.advancedToggle canvas{display:block;width:18px;height:18px;background:transparent;}
+.advancedToggle span{display:none;font-size:23px;line-height:23px;}
+.advancedToggle:hover,.advancedToggle[aria-pressed="true"]{background:rgba(255,255,255,.08);}
+.advancedToggle:focus{outline:1px solid #4b9cff;outline-offset:1px;}
 .advancedList{display:block;margin:8px 0;}
 .advancedList button{display:block;width:100%;height:36px;text-align:left;margin:5px 0;padding:0 10px;}
 .advancedList button.active{border-color:#4b9cff;}
@@ -58,8 +60,17 @@ sp-checkbox{margin:6px 0;}
 .referenceCard,.resultCard{animation:appear .18s ease-out;}
 .referenceCard.dragging{opacity:.6;}
 .referenceCard.dropTarget{border-color:#4b9cff;}
+.referenceCard.upscaleSelected{border-color:#4b9cff;}
 .dragHandle{display:block;flex:0 0 22px;width:22px;min-width:22px;max-width:22px;padding:0;margin-right:5px;cursor:grab;touch-action:none;letter-spacing:-2px;text-align:center;}
 .referenceThumb{width:44px;height:44px;object-fit:contain;flex-shrink:0;margin-right:7px;}
+.referencePick{display:flex;flex:1 1 auto;align-items:center;min-width:0;height:44px;min-height:44px;padding:0 3px;border:0;text-align:left;background:transparent;cursor:pointer;}
+.referencePick:hover{background:var(--uxp-host-widget-hover-background-color);}
+.referencePick:focus{outline:1px solid #4b9cff;outline-offset:-1px;}
+.referencePick .referenceThumb{margin-right:7px;}
+.referencePickName{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.referencePickThumb{position:relative;display:block;flex:0 0 44px;width:44px;height:44px;margin-right:7px;}
+.referencePickThumb .referenceThumb{margin:0;}
+.referencePickBadge{position:absolute;right:0;bottom:0;display:block;width:14px;height:14px;line-height:14px;text-align:center;border-radius:50%;background:#1473e6;color:#fff;font-size:11px;}
 .referenceInfo{flex:1;min-width:0;}
 .referenceInfo p{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0 0 3px;}
 .referenceCard>button{margin-left:4px;}

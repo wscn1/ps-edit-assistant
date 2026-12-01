@@ -9,6 +9,8 @@ function fixture() {
   function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{top:0,bottom:20};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c){this.children.unshift(c);},get firstChild(){return this.children[0]||null;}};}
   const nodes={}; for(const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=node();
   nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;
+  let crownDrawn=false;
+  nodes.advancedCrown.getContext=()=>({scale(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){crownDrawn=true;},fillRect(){}});
   let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null;const captures=[],pastePercents=[];
   const files=[],saved=[],uploads=[];let clip={"text/plain":"text"},nativePasteBytes=null;
   const modules={
@@ -19,7 +21,7 @@ function fixture() {
     "./runninghub.js":{APPS:{kandinsky:{id:"kandinsky",name:"Kandinsky 放大降噪",action:"放大降噪"},zimage:{id:"zimage",name:"Z-Image 去伪存真",action:"高清洗图"},flux:{id:"flux",name:"FLUX 提质增速高清放大",action:"高清放大"}},app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name){advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(){return{bytes:new Uint8Array([98]),type:"png"};}}
   };
   vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{require(n){assert.ok(modules[n],n);return modules[n];},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
-  return{nodes,files,saved,uploads,captures,pastePercents,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),fail(){failQuery=true;}};
+  return{nodes,files,saved,uploads,captures,pastePercents,crownDrawn:()=>crownDrawn,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),fail(){failQuery=true;}};
 }
 async function gen(f){f.nodes.modeGenerate.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();}
 function action(card,name){return card.children.flatMap(c=>c.children||[]).find(c=>c.textContent===name).listeners.click();}
@@ -55,6 +57,27 @@ test("selection stays image1, uploads follow it, all edit references go to API i
 test("upload-only edit and upload upscale require no selection and do not auto-paste",async()=>{
  const f=fixture();await f.show();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();f.nodes.prompt.value="修复";await f.nodes.run.listeners.click();assert.equal(f.counts().pasted,0);
  f.nodes.modeUpscale.listeners.click();await f.nodes.run.listeners.click();assert.equal(f.counts().submitCount,1);assert.equal(f.counts().pasted,0);
+});
+test("upscale target stays in a compact row and switches by image label or keyboard",async()=>{
+ const f=fixture();await f.show();upload(f,"first.jpg");await f.nodes.addReference.listeners.click();upload(f,"second.jpg");await f.nodes.addReference.listeners.click();
+ f.nodes.modeUpscale.listeners.click();
+ const rows=f.nodes.references.children;
+ assert.equal(rows[0].children.length,3);assert.equal(rows[0].children[1]["aria-pressed"],"true");
+ assert.equal(rows[1].children[1]["aria-pressed"],"false");
+ assert.match(rows[0].children[1].children[1].textContent,/first.jpg/);
+ rows[1].children[1].listeners.keydown({key:"Enter",preventDefault(){}});
+ assert.equal(f.nodes.references.children[1].children[1]["aria-pressed"],"true");
+ assert.equal(f.nodes.references.children[0].children[1]["aria-pressed"],"false");
+ await f.nodes.references.children[1].children[2].listeners.click();
+ assert.equal(f.nodes.references.children.length,1);
+ assert.equal(f.nodes.references.children[0].children[1]["aria-pressed"],"true");
+});
+test("advanced entry draws the crown and opens with keyboard",async()=>{
+ const f=fixture();await f.show();assert.equal(f.crownDrawn(),true);
+ assert.match(html,/id="advancedToggle"[^>]*role="button"/);
+ assert.doesNotMatch(html,/icons\/crown\.svg/);
+ f.nodes.advancedToggle.listeners.keydown({key:" ",preventDefault(){}});
+ assert.equal(f.nodes.advancedPanel.style.display,"block");
 });
 test("generation uses selection and uploads as references without auto-paste",async()=>{
  const f=fixture();await f.show();await f.nodes.useSelection.listeners.click();upload(f,"style.jpg");await f.nodes.addReference.listeners.click();await gen(f);assert.equal(f.request().image.length,2);assert.equal(f.counts().pasted,0);

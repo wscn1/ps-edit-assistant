@@ -1,12 +1,12 @@
-# PS编辑助手 v0.8.1
+# PS编辑助手 v0.8.2
 
 Photoshop 2024（25.2）及以上 UXP 插件。图像生成与编辑固定 Seedream 5.5（doubao-seedream-5-5-261028）和 2K，两种模式均可选透明背景；智能超清单独支持 4K / 8K。可选 RunningHub 高级应用包含 Kandinsky、Z-Image 和 FLUX，与智能超清独立。
 
 ## 安装及升级
 
-v0.8.1 提供图像编辑和图像生成的透明背景选项，以及 Kandinsky、Z-Image 去伪存真、FLUX 提质增速高清放大三项可选 RunningHub 高级应用。插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
+v0.8.2 将智能超清的参考图选择收进单行卡片，点击缩略图或图名即可切换；高级入口改为透明容器内绘制的皇冠。插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
 
-分发包位于 [`dist/PS-Edit-Assistant-0.8.1.ccx`](dist/PS-Edit-Assistant-0.8.1.ccx)，也可从 [v0.8.1 Release](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.1) 下载。可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；完整 Windows/macOS 教程见 [INSTALL.md](INSTALL.md)。
+分发包位于 [`dist/PS-Edit-Assistant-0.8.2.ccx`](dist/PS-Edit-Assistant-0.8.2.ccx)，也可从 [v0.8.2 Release](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2) 下载。可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；完整 Windows/macOS 教程见 [INSTALL.md](INSTALL.md)。
 
 ## 可选高级应用
 

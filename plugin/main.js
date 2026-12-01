@@ -32,6 +32,20 @@ let advancedSource = null;
 let runninghubTask = null;
 const advancedButtons = [];
 let imagePasteEventAt = 0;
+function drawAdvancedCrown() {
+  const canvas = $("advancedCrown");
+  try {
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("2D canvas unavailable");
+    context.scale(2, 2);
+    context.fillStyle = "#e3ad49";
+    context.beginPath();
+    context.moveTo(2, 7); context.lineTo(7, 10); context.lineTo(12, 3);
+    context.lineTo(17, 10); context.lineTo(22, 7); context.lineTo(20, 18);
+    context.lineTo(4, 18); context.closePath(); context.fill();
+    context.fillRect(4, 20, 16, 2);
+  } catch (_) { $("crownFallback").style.display = "block"; canvas.style.display = "none"; }
+}
 function status(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
 function toggleAccount(open) {
   accountOpen = open;
@@ -116,13 +130,24 @@ function referenceState() {
     const release = event => { clearTimeout(timer); if (armed) { const target = Array.from(host.children).find(child => { const b=child.getBoundingClientRect(); return event.clientY >= b.top && event.clientY < b.bottom; }); const at = target ? Array.from(host.children).indexOf(target) : index; armed = false; row.classList.remove("dragging"); if (at !== index) moveReference(ref, at); else referenceState(); } };
     handle.addEventListener("pointerup", release); handle.addEventListener("pointercancel", release);
     row.appendChild(handle); referenceButtons.push(handle);
-    const img = document.createElement("img");img.src=ref.thumb || ref.data;img.className="referenceThumb";row.appendChild(img);
-    const info=document.createElement("div");info.className="referenceInfo";row.appendChild(info);
-    const label=document.createElement("p");label.textContent="图"+(index+1)+" · "+ref.name;info.appendChild(label);
     if (mode === "upscale") {
-      const choose=document.createElement("button");choose.className=ref===upscaleReference?"small active":"small";
-      choose.textContent=ref===upscaleReference?"已选为超清对象":"设为超清对象";
-      choose.addEventListener("click",()=>{if(!busy){upscaleReference=ref;referenceState();}});info.appendChild(choose);referenceButtons.push(choose);
+      if (ref === upscaleReference) row.classList.add("upscaleSelected");
+      const choose=document.createElement("div");choose.className="referencePick";
+      choose.setAttribute("role", "button");choose.setAttribute("tabindex", "0");
+      choose.setAttribute("aria-label", "将图"+(index+1)+"设为超清对象："+ref.name);
+      choose.setAttribute("aria-pressed", ref===upscaleReference?"true":"false");
+      choose.title=ref===upscaleReference?"当前超清对象":"点击设为超清对象";
+      const thumb=document.createElement("span");thumb.className="referencePickThumb";
+      const img=document.createElement("img");img.src=ref.thumb || ref.data;img.className="referenceThumb";thumb.appendChild(img);
+      if (ref === upscaleReference) { const badge=document.createElement("span");badge.className="referencePickBadge";badge.textContent="✓";thumb.appendChild(badge); }
+      choose.appendChild(thumb);
+      const label=document.createElement("span");label.className="referencePickName";label.textContent="图"+(index+1)+" · "+ref.name;choose.appendChild(label);
+      choose.addEventListener("click",()=>{if(!busy){upscaleReference=ref;referenceState();}});row.appendChild(choose);referenceButtons.push(choose);
+      choose.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();if(!busy){upscaleReference=ref;referenceState();}}});
+    } else {
+      const img = document.createElement("img");img.src=ref.thumb || ref.data;img.className="referenceThumb";row.appendChild(img);
+      const info=document.createElement("div");info.className="referenceInfo";row.appendChild(info);
+      const label=document.createElement("p");label.textContent="图"+(index+1)+" · "+ref.name;info.appendChild(label);
     }
     const remove=document.createElement("button");remove.className="small";remove.textContent="移除";
     remove.addEventListener("click",()=>{if(!busy){references=references.filter(r=>r!==ref);ref.file.delete().catch(()=>{});referenceState();setBusy(false);}});
@@ -482,9 +507,11 @@ async function init() {
       $("rhKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
     } catch (_) {}
     renderAdvancedApps();
+    drawAdvancedCrown();
     toggleAccount(!$("apiKey").value);
     $("toggleAccount").addEventListener("click", () => toggleAccount(!accountOpen));
     $("advancedToggle").addEventListener("click", () => toggleAdvanced(!advancedOpen));
+    $("advancedToggle").addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleAdvanced(!advancedOpen); } });
     $("advancedBack").addEventListener("click", () => toggleAdvanced(false));
     $("advancedSelection").addEventListener("click", () => guarded(advancedSelection));
     $("advancedUpload").addEventListener("click", () => guarded(advancedUpload));
