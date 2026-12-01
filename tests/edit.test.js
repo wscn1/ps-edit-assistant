@@ -1,0 +1,98 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const logic = require("../plugin/edit-core.js");
+const core = require("../plugin/core.js");
+test("selection is clipped to canvas with original offsets retained", () => {
+  const g = logic.geometry({left: -3, top: 20, right: 400, bottom: 250},300,200,20);
+  assert.deepEqual(g.bounds,{left:0,top:20,right:300,bottom:200});
+  assert.equal(g.width,300); assert.equal(g.height,180);
+});
+test("invalid selection geometry and transition percentages are rejected", () => {
+  for (const percent of [-5,14,26,75,NaN]) assert.throws(() => logic.geometry({left:0,top:0,right:100,bottom:100},100,100,percent));
+  assert.throws(() => logic.geometry(null,100,100,20));
+  assert.equal(logic.geometry({left:0,top:0,right:5000,bottom:5000},5000,5000,20).width,5000);
+  assert.throws(() => logic.geometry({left:0,top:0,right:1000,bottom:16},1000,1000,20));
+});
+test("15/20/25% masks have black borders, opaque centres and symmetric smooth ramps", () => {
+  for (const p of [15,20,25]) {
+    const w=200,h=100,m=logic.mask(w,h,p);
+    for(let x=0;x<w;x++) { assert.equal(m[x],0); assert.equal(m[(h-1)*w+x],0); }
+    assert.equal(m[50*w+100],255);
+    assert.equal(m[50*w+w*p/100],255);
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+      assert.equal(m[y*w+x],m[y*w+w-1-x]);
+      assert.equal(m[y*w+x],m[(h-1-y)*w+x]);
+    }
+    for(let x=1;x<w/2;x++) assert.ok(m[50*w+x]>=m[50*w+x-1]);
+  }
+  assert.ok(logic.mask(200,100,25)[50*200+20] < logic.mask(200,100,15)[50*200+20]);
+});
+test("edit always requests fixed 5.5 and literal 2K, with crop ratio in prompt", () => {
+  const input={model:"ep-test",prompt:"鎹㈡垚绾㈣壊",family:"5.5",size:"2K",images:["external"],transparent:true};
+  for(const [width,height] of [[16,256],[256,16],[330,540],[1000,1000]]) {
+    const r=logic.request(core,input,{width,height,image:"captured"});
+    assert.deepEqual(r.image,["captured","external"]); assert.equal(r.background,"opaque");
+    assert.equal(r.output_format,"png"); assert.ok(r.prompt.includes("鎹㈡垚绾㈣壊"));
+    assert.equal(r.size,"2K");
+    assert.equal(r.model,"doubao-seedream-5-5-261028");
+    assert.ok(r.prompt.includes(width+":"+height));
+    assert.equal(r.mask,undefined);
+  }
+  assert.equal(logic.request(core,{...input,family:"4.0",size:"4K",model:"old"},{width:100,height:100,image:"x"}).size,"2K");
+  const reordered=logic.request(core,input,{width:100,height:100,image:"captured"},1);
+  assert.deepEqual(reordered.image,["external","captured"]);assert.match(reordered.prompt,/图2是需要编辑的选区/);
+});
+test("paste protects original document identity, canvas and history", () => {
+  const snap={documentID:1,documentWidth:100,documentHeight:100,historyID:3};
+  const doc={id:1,width:100,height:100,activeHistoryState:{id:3}};
+  logic.verifyTarget(doc,snap);
+  for(const changed of [null,{...doc,id:2},{...doc,width:101},{...doc,activeHistoryState:{id:4}}]) assert.throws(()=>logic.verifyTarget(changed,snap));
+});
+function hostFixture(failMask=false) {
+  const calls=[];
+  const data={dispose(){calls.push("dispose");}};
+  const layer={id:7,kind:"smart",boundsNoEffects:{left:10,top:20,right:2010,bottom:1620},async scale(w,h){calls.push(["scale",w,h]);this.boundsNoEffects={left:10,top:20,right:110,bottom:100};},async translate(x,y){calls.push(["translate",x,y]);}};
+  const doc={id:1,width:400,height:300,activeHistoryState:{id:4},selection:{bounds:{left:30,top:40},async deselect(){calls.push("deselect");}},layers:[layer],activeLayers:[layer]};
+  const ctx={hostControl:{async suspendHistory(){calls.push("suspend");return 5;},async resumeHistory(id,commit){calls.push(["resume",id,commit]);}}};
+  const ps={app:{documents:[doc],activeDocument:doc},core:{async executeAsModal(fn){await fn(ctx);}},constants:{LayerKind:{SMARTOBJECT:"smart"},AnchorPosition:{TOPLEFT:"topLeft"}},action:{async batchPlay(items){calls.push(["place",items[0]]);return [{}];}},imaging:{
+    async getSelection(){return {imageData:data,sourceBounds:{left:30,top:40}};},
+    async putSelection(o){calls.push(["selection",o.targetBounds]);},
+    async createImageDataFromBuffer(bytes,o){assert.equal(bytes.length,8000);assert.equal(o.components,1);return data;},
+    async putLayerMask(o){calls.push(["mask",o.targetBounds]);if(failMask)throw new Error("mask failure");}
+  }};
+  const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{localFileSystem:{createSessionToken(){return "original-file";}}}};if(name==="./edit-core.js")return logic;throw new Error(name);}};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
+  return {edit:sandbox.module.exports,calls,snapshot:{documentID:1,documentWidth:400,documentHeight:300,historyID:4,width:100,height:80,percent:20,bounds:{left:30,top:40}}};
+}
+test("embeds original smart object, transforms to crop and restores selection in one history step",async()=>{
+  const f=hostFixture();await f.edit.paste({},f.snapshot);
+  const placement=f.calls.find(x=>x[0]==="place")[1];assert.equal(placement.null._path,"original-file");assert.equal(placement.linked,false);
+  assert.deepEqual(f.calls.find(x=>x[0]==="scale"),["scale",5,5]);
+  assert.deepEqual(f.calls.find(x=>x[0]==="translate"),["translate",20,20]);
+  const mask=f.calls.find(x=>x[0]==="mask");assert.equal(mask[1].left,30);assert.equal(mask[1].top,40);
+  assert.ok(f.calls.some(x=>x[0]==="selection"));
+  assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===true));
+});
+test("mask failure rolls back smart object instead of leaving an unmasked overlay",async()=>{
+  const f=hostFixture(true);await assert.rejects(f.edit.paste({},f.snapshot),/mask failure/);
+  assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===false));
+  assert.ok(f.calls.includes("dispose"));
+});
+test("all 15 mask stops are finite and symmetric; zero is fully opaque and 70 overlaps",()=>{
+ for(let p=0;p<=70;p+=5){const m=logic.mask(100,80,p);assert.equal(m.length,8000);assert.equal(m[2001],m[2098]);if(p===0)assert.ok(m.every(v=>v===255));else assert.equal(m[0],0);}
+ assert.ok(logic.mask(100,80,70)[4050]<255);
+});
+test("large selection snapshot uses Photoshop bicubic reduction at 3000px without changing original",async()=>{
+ const calls=[];const jpeg=new Uint8Array([255,216,255,217]);let tempDeleted=false;
+ const file={async read(){return jpeg;},async delete(){tempDeleted=true;}};
+ const copy={id:2,width:6000,height:4000,selection:{async deselect(){calls.push("deselect");}},async crop(bounds){calls.push(["crop",bounds]);},async resizeImage(w,h,res,method){calls.push(["resize",w,h,method]);},async flatten(){calls.push("flatten");},saveAs:{async jpg(entry,options){assert.equal(entry,file);assert.equal(options.quality,12);calls.push("jpg");}},closeWithoutSaving(){calls.push("close");}};
+ const doc={id:1,width:8000,height:6000,mode:"rgb",activeHistoryState:{id:9},selection:{solid:true,bounds:{left:500,top:300,right:6500,bottom:4300}},async duplicate(name,merged){assert.equal(merged,true);calls.push("duplicate");return copy;}};
+ const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"},ResampleMethod:{BICUBICSHARPER:"bicubicSharper"}},core:{async executeAsModal(fn){await fn({hostControl:{async registerAutoCloseDocument(id){assert.equal(id,2);}}});}}};
+ const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{formats:{binary:"binary"},localFileSystem:{async getTemporaryFolder(){return{async createFile(){return file;}}}}}};if(name==="./edit-core.js")return logic;if(name==="./core.js")return core;throw new Error(name);}};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
+ const snap=await sandbox.module.exports.capture(20);
+ assert.deepEqual(calls.find(x=>Array.isArray(x)&&x[0]==="resize"),["resize",3000,2000,"bicubicSharper"]);
+ assert.equal(snap.width,6000);assert.equal(snap.height,4000);assert.equal(snap.bounds.left,500);assert.equal(snap.documentID,1);assert.ok(snap.image.startsWith("data:image/jpeg;base64,"));assert.equal(ps.app.activeDocument,doc);assert.equal(tempDeleted,true);
+});

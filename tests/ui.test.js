@@ -1,0 +1,109 @@
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const core = require("../plugin/core.js");
+const config = require("../plugin/config.js");
+const html = fs.readFileSync(require.resolve("../plugin/index.html"),"utf8");
+function fixture() {
+  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{top:0,bottom:20};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c){this.children.unshift(c);},get firstChild(){return this.children[0]||null;}};}
+  const nodes={}; for(const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=node();
+  nodes.detail.value=35;nodes.blendPercent.value=20;
+  let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0;
+  const files=[],saved=[],uploads=[];let clip={"text/plain":"text"};
+  const modules={
+    uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getFileForOpening(){return uploads;},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(){return new Uint8Array([107,101,121]);}}},entrypoints:{setup(v){setup=v;}}},
+    photoshop:{app:{documents:[{id:1}],activeDocument:{selection:{bounds:null}}}},"./core.js":{...core,async generate(key,body){assert.equal(key,"key");request=body;return {bytes:new Uint8Array([++count]),type:"png",size:"2048x2048"};}},
+    "./config.js":config,"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(){return{documentID:1,width:100,height:100,percent:20,image:"data:image/jpeg;base64,/9j/"};},async paste(){pasted++;}},
+    "./clipboard.js":require("../plugin/clipboard.js"),"./image-files.js":{async jpeg(file){return "preview-"+file.bytes[0];}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}}
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{require(n){assert.ok(modules[n],n);return modules[n];},navigator:{clipboard:{async read(){return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
+  return{nodes,files,saved,uploads,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,counts:()=>({submitCount,queryCount,pasted}),fail(){failQuery=true;}};
+}
+async function gen(f){f.nodes.modeGenerate.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();}
+function action(card,name){return card.children.flatMap(c=>c.children||[]).find(c=>c.textContent===name).listeners.click();}
+test("history prepends results, old save uses old bytes, panel reopen preserves session, new runtime clears",async()=>{
+ const f=fixture();await f.show();assert.equal(f.nodes.apiKey.value,"key");assert.equal(f.nodes.run.textContent,"开始图像编辑");
+ await gen(f);assert.equal(f.request().model,config.MODEL);assert.equal(f.request().size,"2K");assert.equal(f.request().watermark,false);await gen(f);
+ const cards=f.nodes.history.children;assert.equal(cards.length,2);assert.match(cards[0].children[0].textContent,/耗时 [0-9.]+ 秒/);assert.ok(!cards[0].children[0].textContent.includes("#"));
+ await action(cards[1],"保存");assert.equal(f.saved[0][0],1);
+ await f.show();assert.equal(cards.length,2);const fresh=fixture();await fresh.show();assert.equal(fresh.nodes.history.children.length,0);
+});
+test("result upscale adds a new result, uses 8K and default detail35 without replacing source",async()=>{
+ const f=fixture();await f.show();await gen(f);f.nodes.res8k.listeners.click();await action(f.nodes.history.children[0],"超清");
+ assert.equal(f.request().resolution,"8k");assert.equal(f.request().scale,35);assert.equal(f.nodes.history.children.length,2);assert.equal(f.files[0].bytes[0],1);
+ assert.equal(f.counts().submitCount,1);assert.equal(f.counts().pasted,0);
+});
+test("interrupted query resumes the same task without resubmission",async()=>{
+ const f=fixture();await f.show();await gen(f);f.fail();await action(f.nodes.history.children[0],"超清");assert.equal(f.nodes.resumeUpscale.style.display,"block");
+ await f.nodes.resumeUpscale.listeners.click();assert.equal(f.counts().submitCount,1);assert.equal(f.counts().queryCount,2);assert.equal(f.nodes.history.children.length,2);
+});
+test("selection upscale does not require prompt and automatically pastes its result",async()=>{
+ const f=fixture();await f.show();await f.nodes.useSelection.listeners.click();f.nodes.modeUpscale.listeners.click();assert.equal(f.nodes.promptArea.style.display,"none");await f.nodes.run.listeners.click();assert.equal(f.counts().pasted,1);assert.equal(f.counts().submitCount,1);
+});
+test("stale model and size overrides cannot affect fixed configuration",()=>{
+ const input=config.fixedInput({model:"ep-old",family:"4.0",size:"4K",prompt:"test"});assert.equal(input.model,config.MODEL);assert.equal(input.family,"5.5");assert.equal(input.size,"2K");
+});
+
+function upload(f,n){f.uploads.length=0;f.uploads.push({name:n,async getMetadata(){return{size:3};},async read(){return new Uint8Array([255,216,255]);}});}
+test("selection stays image1, uploads follow it, all edit references go to API in UI order",async()=>{
+ const f=fixture();await f.show();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();await f.nodes.useSelection.listeners.click();
+ assert.equal(f.nodes.references.children.length,2);assert.match(f.nodes.references.children[0].children[2].children[0].textContent,/图1.*选区/);
+ f.nodes.prompt.value="保持图1背景，参考图2车辆";await f.nodes.run.listeners.click();assert.equal(f.request().image.length,2);assert.match(f.request().prompt,/图2/);assert.equal(f.counts().pasted,1);
+});
+test("upload-only edit and upload upscale require no selection and do not auto-paste",async()=>{
+ const f=fixture();await f.show();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();f.nodes.prompt.value="修复";await f.nodes.run.listeners.click();assert.equal(f.counts().pasted,0);
+ f.nodes.modeUpscale.listeners.click();await f.nodes.run.listeners.click();assert.equal(f.counts().submitCount,1);assert.equal(f.counts().pasted,0);
+});
+test("generation uses selection and uploads as references without auto-paste",async()=>{
+ const f=fixture();await f.show();await f.nodes.useSelection.listeners.click();upload(f,"style.jpg");await f.nodes.addReference.listeners.click();await gen(f);assert.equal(f.request().image.length,2);assert.equal(f.counts().pasted,0);
+});
+test("Ctrl+V image adds reference; text does not disable input or intercept native paste",async()=>{
+ const f=fixture();await f.show();f.setClip({"image/png":new Uint8Array([137,80,78,71,13,10,26,10])});await f.nodes.prompt.listeners.keydown({ctrlKey:true,key:"v"});assert.equal(f.nodes.references.children.length,1);
+ f.setClip({"text/plain":"native text"});await f.nodes.prompt.listeners.keydown({ctrlKey:true,key:"v",preventDefault(){throw new Error("must not intercept");}});assert.equal(f.nodes.references.children.length,1);assert.equal(f.nodes.prompt.disabled,false);
+});
+test("paste event imports an image file and prevents image bytes entering the prompt",async()=>{
+ const f=fixture();await f.show();let prevented=false;
+ const bytes=new Uint8Array([137,80,78,71,13,10,26,10]);
+ await f.nodes.prompt.listeners.paste({clipboardData:{types:["image/png"],items:[{kind:"file",type:"image/png",getAsFile(){return{type:"image/png",async arrayBuffer(){return bytes.buffer;}};}}]},preventDefault(){prevented=true;}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(prevented,true);assert.equal(f.nodes.references.children.length,1);assert.equal(f.nodes.prompt.value,"");
+});
+
+test("deleting a result removes its file and only that card; deleting last restores empty state",async()=>{
+ const f=fixture();await f.show();await gen(f);await gen(f);
+ const older=f.nodes.history.children[1];await action(older,"删除");assert.equal(f.files[0].deleted,true);assert.equal(f.nodes.history.children.length,1);
+ await action(f.nodes.history.children[0],"保存");assert.equal(f.saved[0][0],2);
+ await action(f.nodes.history.children[0],"删除");assert.equal(f.nodes.history.children.length,0);assert.equal(f.nodes.empty.style.display,"block");
+});
+test("result stores user prompt and can reuse it without copying service instructions",async()=>{
+ const f=fixture();await f.show();await gen(f);const card=f.nodes.history.children[0];
+ assert.equal(card.children[1].textContent,"test");f.nodes.prompt.value="changed";
+ await card.children[2].listeners.click();assert.equal(f.nodes.prompt.value,"test");assert.equal(f.nodes.modeGenerate["aria-pressed"],"true");
+});
+test("selection reference can move after upload; prompt target follows its visible number",async()=>{
+ const f=fixture();await f.show();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();await f.nodes.useSelection.listeners.click();
+ const handle=f.nodes.references.children[0].children[0];handle.listeners.keydown({key:"ArrowDown",preventDefault(){}});
+ assert.match(f.nodes.references.children[1].children[2].children[0].textContent,/图2.*选区/);
+ f.nodes.prompt.value="按图2修复";await f.nodes.run.listeners.click();
+ assert.match(f.request().prompt,/图2是需要编辑的选区/);assert.equal(f.request().watermark,false);assert.equal(f.counts().pasted,1);
+});
+test("long press on handle moves reference to the hovered row",async()=>{
+ const f=fixture();await f.show();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();await f.nodes.useSelection.listeners.click();
+ const rows=f.nodes.references.children;rows[0].getBoundingClientRect=()=>({top:0,bottom:20});rows[1].getBoundingClientRect=()=>({top:20,bottom:40});
+ const handle=rows[0].children[0];handle.listeners.pointerdown({pointerId:1});handle.listeners.pointermove({clientY:30});handle.listeners.pointerup({clientY:30});
+ assert.match(f.nodes.references.children[1].children[2].children[0].textContent,/图2.*选区/);
+});
+test("empty references automatically use selection in every mode without persisting stale reference",async()=>{
+ for(const mode of ["modeEdit","modeGenerate","modeUpscale"]){
+  const f=fixture();await f.show();f.select();f.nodes[mode].listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();
+  assert.equal(f.nodes.history.children.length,1);assert.equal(f.nodes.references.children.length,0);
+  assert.equal(f.counts().pasted,mode==="modeGenerate"?0:1);
+  if(mode!=="modeUpscale")assert.equal(f.request().image,"data:image/jpeg;base64,/9j/");
+  await f.nodes.run.listeners.click();assert.equal(f.nodes.history.children.length,2);
+ }
+});
+test("existing upload is not replaced by an active canvas selection",async()=>{
+ const f=fixture();await f.show();f.select();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();
+ assert.equal(f.nodes.references.children.length,1);assert.equal(f.counts().pasted,0);
+});
