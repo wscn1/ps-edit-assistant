@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="styles.css"></head><body>
+<div id="app"><div id="scrollArea">
+  <div class="topline"><button id="toggleAccount" class="small">账号设置</button></div>
+  <div id="accountPanel" class="group" style="display:none">
+    <div class="accountField"><div class="fieldLabel">火山方舟 API Key</div><sp-textfield id="apiKey" aria-label="火山方舟 API Key" type="password" placeholder="用于图像编辑与生成"></sp-textfield></div>
+    <div class="accountField"><div class="fieldLabel">智能超清 API Key</div><sp-textfield id="cvKey" aria-label="智能超清 API Key" type="password" placeholder="火山视觉服务 API Key"></sp-textfield></div>
+    <div class="accountActions"><button id="saveKey">保存密钥</button><button id="forgetKey">清除密钥</button></div>
+    <p class="hint" id="keyState">密钥仅保存在本机安全存储中。</p>
+  </div>
+  <div class="modebar" role="group" aria-label="功能">
+    <button id="modeEdit" class="mode active" aria-pressed="true">图像编辑</button><button id="modeGenerate" class="mode" aria-pressed="false">图像生成</button><button id="modeUpscale" class="mode" aria-pressed="false">智能超清</button>
+  </div>
+  <div class="group">
+    <div class="sectionHeading"><div class="sectionTitle">参考图</div><button id="clearReference" class="small">清空</button></div>
+    <button id="useSelection" class="wide">使用选区参考</button>
+    <div class="referenceActions"><button id="addReference">上传图片</button><button id="pasteReference">粘贴图片</button></div>
+    <p id="referenceState" class="hint"></p>
+    <div id="references"></div>
+  </div>
+  <div id="promptArea">
+    <label for="prompt">提示词</label>
+    <sp-textarea id="prompt" placeholder="例如：保持图1背景不变，参考图2的车辆细节修复图1车身。"></sp-textarea>
+  </div>
+  <div id="editOptions" class="group" style="display:none">
+    <sp-slider id="blendPercent" min="0" max="70" step="5" value="20" value-label="%"><sp-label slot="label">贴回边缘过渡</sp-label></sp-slider>
+  </div>
+  <div id="generateOptions" style="display:none"><sp-checkbox id="transparent">透明背景</sp-checkbox></div>
+  <div id="upscaleOptions" class="group" style="display:none">
+    <label>输出分辨率</label>
+    <div class="resolution"><button id="res4k" class="active">4K</button><button id="res8k">8K</button></div>
+    <sp-slider id="detail" min="0" max="100" step="1" value="35"><sp-label slot="label">细节程度</sp-label></sp-slider>
+  </div>
+  <button id="run" class="primary wide">开始图像编辑</button>
+  <p id="status" role="status">准备就绪</p>
+  <button id="resumeUpscale" class="wide" style="display:none">继续查询超清任务</button>
+  <button id="discardUpscale" class="wide" style="display:none">放弃查询（不取消服务端任务）</button>
+  <div id="resultSection" class="group">
+    <div id="historyCount" class="sectionTitle">结果</div>
+    <div id="empty" class="hint">暂无结果</div><div id="history"></div>
+  </div>
+  <div class="version hint">PS编辑助手 · 0.6.1</div>
+</div></div><script src="main.js"></script></body></html>

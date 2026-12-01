@@ -1,0 +1,434 @@
+"use strict";
+const { storage, entrypoints } = require("uxp");
+const ps = require("photoshop");
+const core = require("./core.js");
+const { fixedInput } = require("./config.js");
+const editLogic = require("./edit-core.js");
+const selectionEdit = require("./selection-edit.js");
+const fs = storage.localFileSystem;
+const upscale = require("./upscale.js");
+const imageFiles = require("./image-files.js");
+const clipboard = require("./clipboard.js");
+const history = [];
+let upscaleReference = null;
+let referenceButtons = [];
+const historyButtons = [];
+let serial = 0;
+let resolution = "4k";
+let upscaleTask = null;
+const CVKEY = "cv-upscale-api-key";
+const KEY = "ark-api-key";
+const $ = id => document.getElementById(id);
+let references = [];
+let busy = false;
+let initialized = false;
+let mode = "edit";
+let accountOpen = false;
+function status(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
+function toggleAccount(open) {
+  accountOpen = open;
+  $("accountPanel").style.display = open ? "block" : "none";
+  $("toggleAccount").textContent = open ? "收起账号" : "账号设置";
+}
+function setMode(next, force = false) {
+  if (busy && !force) return;
+  mode = next;
+  for (const [id, value] of [["modeEdit","edit"],["modeGenerate","generate"],["modeUpscale","upscale"]]) {
+    $(id).className = mode === value ? "mode active" : "mode";
+    $(id).setAttribute("aria-pressed", mode === value ? "true" : "false");
+  }
+  $("generateOptions").style.display = mode === "generate" ? "block" : "none";
+  $("upscaleOptions").style.display = mode === "upscale" ? "block" : "none";
+  $("promptArea").style.display = mode === "upscale" ? "none" : "block";
+  $("prompt").setAttribute("placeholder", mode === "edit" ? "例如：保持图1背景不变，参考图2的车辆细节修复图1车身。" : "描述画面，可用图1、图2指定参考内容…");
+  referenceState();
+  setBusy(false);
+}
+function setBusy(value) {
+  busy = value;
+  ["run", "modeUpscale", "cvKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent"].forEach(id => { $(id).disabled = value; });
+  referenceButtons.forEach(button => { button.disabled = value; });
+  historyButtons.forEach(button => { button.disabled = value; });
+  $("discardUpscale").style.display = upscaleTask ? "block" : "none";
+  $("discardUpscale").disabled = value || !upscaleTask;
+  $("resumeUpscale").disabled = value || !upscaleTask;
+  $("resumeUpscale").style.display = upscaleTask ? "block" : "none";
+  $("run").textContent = value ? "正在处理…" : mode === "edit" ? (references.some(r=>r.snapshot) ? "编辑并贴回选区" : "开始图像编辑") : mode === "upscale" ? "开始智能超清" : "生成图片";
+}
+async function guarded(action) {
+  if (busy) return;
+  setBusy(true);
+  try { await action(); } catch (err) { status(err.message || "操作失败，请重试。", true); }
+  finally { setBusy(false); }
+}
+function referenceState() {
+  const host = $("references");
+  while (host.firstChild) host.removeChild(host.firstChild);
+  referenceButtons = [];
+  if (!references.includes(upscaleReference)) upscaleReference = references[0] || null;
+  references.forEach((ref,index) => {
+    const row = document.createElement("div"); row.className = "referenceCard";
+    const handle = document.createElement("button"); handle.className = "dragHandle small"; handle.textContent = "⋮⋮"; handle.setAttribute("aria-label", "长按拖动排序；方向键调整顺序");
+    handle.addEventListener("keydown", event => { if (busy || !["ArrowUp","ArrowDown"].includes(event.key)) return; event.preventDefault(); moveReference(ref, event.key === "ArrowUp" ? index - 1 : index + 1); });
+    let timer, armed = false;
+    handle.addEventListener("pointerdown", event => { if (busy) return; timer = setTimeout(() => { armed = true; row.classList.add("dragging"); }, 220); if (handle.setPointerCapture) handle.setPointerCapture(event.pointerId); });
+    handle.addEventListener("pointermove", event => { if (!armed) return; const target = Array.from(host.children).find(child => { const b=child.getBoundingClientRect(); return event.clientY >= b.top && event.clientY < b.bottom; }); if (target && target !== row) target.classList.add("dropTarget"); Array.from(host.children).filter(child => child !== target).forEach(child => child.classList.remove("dropTarget")); });
+    const release = event => { clearTimeout(timer); if (armed) { const target = Array.from(host.children).find(child => { const b=child.getBoundingClientRect(); return event.clientY >= b.top && event.clientY < b.bottom; }); const at = target ? Array.from(host.children).indexOf(target) : index; armed = false; row.classList.remove("dragging"); if (at !== index) moveReference(ref, at); else referenceState(); } };
+    handle.addEventListener("pointerup", release); handle.addEventListener("pointercancel", release);
+    row.appendChild(handle); referenceButtons.push(handle);
+    const img = document.createElement("img");img.src=ref.thumb || ref.data;img.className="referenceThumb";row.appendChild(img);
+    const info=document.createElement("div");info.className="referenceInfo";row.appendChild(info);
+    const label=document.createElement("p");label.textContent="图"+(index+1)+" · "+ref.name;info.appendChild(label);
+    if (mode === "upscale") {
+      const choose=document.createElement("button");choose.className=ref===upscaleReference?"small active":"small";
+      choose.textContent=ref===upscaleReference?"已选为超清对象":"设为超清对象";
+      choose.addEventListener("click",()=>{if(!busy){upscaleReference=ref;referenceState();}});info.appendChild(choose);referenceButtons.push(choose);
+    }
+    const remove=document.createElement("button");remove.className="small";remove.textContent="移除";
+    remove.addEventListener("click",()=>{if(!busy){references=references.filter(r=>r!==ref);ref.file.delete().catch(()=>{});referenceState();setBusy(false);}});
+    row.appendChild(remove);referenceButtons.push(remove);host.appendChild(row);
+  });
+  referenceButtons.forEach(b=>{b.disabled=busy;});
+  $("referenceState").textContent = references.length ? references.length + " / 10 张" : "";
+  $("editOptions").style.display = (mode !== "generate") ? "block" : "none";
+}
+function moveReference(ref, target) {
+  const from = references.indexOf(ref);
+  if (from < 0 || target < 0 || target >= references.length || from === target) return;
+  references.splice(from, 1); references.splice(target, 0, ref);
+  referenceState();
+}
+function checkReference(bytes, replacingSelection=false) {
+  const existing = replacingSelection ? references.filter(r=>!r.snapshot) : references;
+  if (existing.length >= 10) throw new Error("最多 10 张参考图（含选区），请先移除一张。");
+  if (bytes.length > 30*1024*1024 || existing.reduce((n,r)=>n+r.length,0)+bytes.length>60*1024*1024) throw new Error("参考图单张不超过 30MB，总计不超过 60MB。");
+}
+async function addReferenceBytes(bytes,name,snapshot) {
+  const type=core.imageType(bytes);checkReference(bytes,!!snapshot);
+  const file=await writeTemp(bytes,type);
+  const ref={name,file,length:bytes.length,data:"data:image/"+type+";base64,"+core.encode(bytes),snapshot};
+  try { ref.thumb="data:image/jpeg;base64,"+await imageFiles.jpeg(file,96,100000,false); } catch (_) {}
+  if(snapshot) { const old=references.findIndex(r=>r.snapshot); if(old<0) references.unshift(ref); else { const previous=references[old]; references.splice(old,1,ref); previous.file.delete().catch(()=>{}); } }
+  else references.push(ref);
+  referenceState();
+}
+async function useSelection() {
+  const snapshot=await selectionEdit.capture(Number($("blendPercent").value));
+  const bytes=core.decode(snapshot.image.split(",")[1]);delete snapshot.image;
+  await addReferenceBytes(bytes,"选区快照",snapshot);
+  status("已添加选区参考。");
+}
+async function pickReferences() {
+  const selected=await fs.getFileForOpening({types:["png","jpg","jpeg"],allowMultiple:true});
+  if(!selected)return;
+  const files=Array.isArray(selected)?selected:[selected];
+  if(files.length+references.length>10)throw new Error("最多 10 张参考图（含选区）。");
+  for(const file of files){
+    const metadata=await file.getMetadata();
+    if(metadata.size>30*1024*1024)throw new Error(file.name+" 超过30MB。");
+    await addReferenceBytes(new Uint8Array(await file.read({format:storage.formats.binary})),file.name);
+  }
+}
+async function pasteReference(quiet=false, eventData=null) {
+  let content,bytes;
+  if (eventData) { try { bytes=await clipboard.extract(eventData); } catch (_) {} }
+  if (!bytes && typeof navigator !== "undefined" && navigator.clipboard) {
+    try { content=await navigator.clipboard.read();bytes=await clipboard.extract(content); } catch (_) { /* Native Photoshop paste also supports Windows bitmap formats. */ }
+    if (!bytes && navigator.clipboard.getContent) { try { content=await navigator.clipboard.getContent(); bytes=await clipboard.extract(content); } catch (_) {} }
+  }
+  if(bytes){await addReferenceBytes(bytes,"粘贴图片");status("已将剪贴板图片添加到参考图。");return;}
+  // For the explicit button, try Photoshop's native clipboard even when
+  // Windows advertises both a text label and a DIB image.
+  let file;
+  try { file=await imageFiles.pasteClipboard(); }
+  catch (error) { if (!quiet) throw error; return; }
+  try {await addReferenceBytes(new Uint8Array(await file.read({format:storage.formats.binary})),"粘贴图片");}
+  finally {try{await file.delete();}catch(_){}}
+  status("已将剪贴板图片添加到参考图。");
+}
+function validSnapshot(ref) {
+  if(!ref || !ref.snapshot)return null;
+  const snapshot={...ref.snapshot,percent:Number($("blendPercent").value)};
+  editLogic.verifyTarget(Array.from(ps.app.documents).find(doc=>doc.id===snapshot.documentID),snapshot);
+  return snapshot;
+}
+async function generate() {
+  const apiKey = $("apiKey").value.trim();
+  const userPrompt = $("prompt").value.trim();
+  const input = fixedInput({ prompt: userPrompt, transparent: $("transparent").checked, watermark: false, images: references.map(r => r.data) });
+  const body = core.buildRequest(input);
+  const started = Date.now();
+  const timer = setInterval(() => status("正在生成 · " + Math.floor((Date.now() - started) / 1000) + " 秒\n可继续编辑 Photoshop；结果返回后手动置入。"), 1000);
+  let next;
+  try { next = await core.generate(apiKey, body, () => status("正在连接火山引擎…")); }
+  finally { clearInterval(timer); }
+  await showResult(next, "图像生成", null, Date.now()-started, userPrompt, "generate");
+  status("生成完成。");
+}
+async function writeTemp(bytes, type) {
+  const folder = await fs.getTemporaryFolder();
+  const file = await folder.createFile("ps-edit-" + Date.now() + "-" + (++serial) + "." + type, {overwrite:false});
+  try { await file.write(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), {format:storage.formats.binary}); }
+  catch (error) { try { await file.delete(); } catch (_) {} throw error; }
+  return file;
+}
+function button(parent, text, action) {
+  const node = document.createElement("button");
+  node.textContent = text;
+  node.setAttribute("variant", "secondary");
+  node.disabled = busy;
+  node.addEventListener("click", () => guarded(action));
+  parent.appendChild(node); historyButtons.push(node);
+  return node;
+}
+async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceMode = "upscale") {
+  const file = await writeTemp(next.bytes, next.type);
+  const entry = {file, type:next.type, label, snapshot, elapsedMs, prompt, sourceMode};
+  history.unshift(entry);
+  const card = document.createElement("div"); card.className = "resultCard";
+  const title = document.createElement("p"); title.className = "hint";
+  title.textContent = label + " · 耗时 " + (Math.max(0,elapsedMs)/1000).toFixed(1) + " 秒";
+  card.appendChild(title);
+  if (prompt) {
+    const promptText = document.createElement("p"); promptText.className = "resultPrompt"; promptText.textContent = prompt; card.appendChild(promptText);
+    const reuse = document.createElement("button"); reuse.className = "small reusePrompt"; reuse.textContent = "复用提示词";
+    reuse.addEventListener("click", () => { if (busy) return; setMode(entry.sourceMode); $("prompt").value = entry.prompt; status("提示词已填入，可继续修改。"); });
+    card.appendChild(reuse); entry.reuse = reuse; historyButtons.push(reuse);
+  }
+  const preview = document.createElement("img"); preview.className = "resultPreview"; preview.alt = label;
+  card.appendChild(preview);
+  const row = document.createElement("div"); row.className = "resultActions"; card.appendChild(row);
+  entry.card = card; entry.buttons = [];
+  const firstButton = historyButtons.length;
+  button(row,"置入",()=>importImage(entry,false));
+  button(row,"新文档",()=>importImage(entry,true));
+  button(row,"保存",()=>saveImage(entry));
+  button(row,"超清",()=>startUpscale(entry));
+  if (snapshot) {
+    entry.retry = button(row,"重试贴回",()=>pastePending(entry));
+  }
+  button(row,"删除",()=>deleteResult(entry));
+  entry.buttons = historyButtons.slice(firstButton); if (entry.reuse) entry.buttons.push(entry.reuse);
+  $("history").insertBefore(card,$("history").firstChild);
+  $("empty").style.display = "none";
+  $("historyCount").textContent = "结果 · " + history.length;
+  try { preview.src = "data:image/jpeg;base64," + await imageFiles.jpeg(file,400,500000,false); }
+  catch (_) { preview.style.display = "none"; title.textContent += " · 预览不可用，可保存原图"; }
+  return entry;
+}
+async function deleteResult(entry) {
+  try { await entry.file.delete(); } catch (_) {}
+  const index=history.indexOf(entry);
+  if(index!==-1)history.splice(index,1);
+  $("history").removeChild(entry.card);
+  for(const button of entry.buttons){
+    const i=historyButtons.indexOf(button);
+    if(i!==-1)historyButtons.splice(i,1);
+  }
+  entry.snapshot=null;
+  $("historyCount").textContent=history.length ? "结果 · "+history.length : "结果";
+  $("empty").style.display=history.length ? "none" : "block";
+  status("");
+}
+// Empty reference input uses a fresh selection only for this operation.
+// Keep it implicit so the next run can read the user's latest selection.
+async function runWithSelection() {
+  const action=mode === "edit" ? editSelection : mode === "upscale" ? ()=>startUpscale(null) : generate;
+  if(references.length || !ps.app.documents.length || !ps.app.activeDocument.selection.bounds) return action();
+  const snapshot=await selectionEdit.capture(Number($("blendPercent").value));
+  const data=snapshot.image;delete snapshot.image;
+  const bytes=core.decode(data.split(",")[1]);
+  const file=await writeTemp(bytes,"jpeg");
+  const implicit={file,data,snapshot,name:"选区",length:bytes.length};
+  const previousTarget=upscaleReference;
+  references=[implicit];upscaleReference=implicit;
+  try {return await action();}
+  finally {
+    references=[];upscaleReference=previousTarget;
+    try{await file.delete();}catch(_){}
+  }
+}
+async function pastePending(entry) {
+  if (!entry.snapshot) return;
+  try { await selectionEdit.paste(entry.file, entry.snapshot); }
+  catch (err) { throw new Error("结果已保留，贴回未完成：" + err.message + " 可在对应结果下重试贴回，不会再次调用 API。"); }
+  entry.snapshot = null;
+  if (entry.retry) entry.retry.style.display = "none";
+  status("已贴回。");
+}
+function cvKey() {
+  const key = $("cvKey").value.trim();
+  if (!key || /[^\x21-\x7e]/.test(key)) throw new Error("请先在账号设置填写智能超清 API Key，并开通该服务。");
+  return key;
+}
+async function startUpscale(entry) {
+  if (upscaleTask) throw new Error("已有超清任务待完成，请点击继续查询超清任务。");
+  const key = cvKey();
+  const options = {resolution, detail:Number($("detail").value)};
+  let source = entry && entry.file, snapshot, temporary = false;
+  try {
+    if (!entry) {
+      if (!upscaleReference) throw new Error("请先使用选区参考、上传图片或粘贴图片，并选择超清对象。");
+      source = upscaleReference.file;
+      snapshot = validSnapshot(upscaleReference);
+    }
+    status("正在准备超清输入…");
+    const image = await imageFiles.jpeg(source,4096,4700000,true);
+    const payload = upscale.body(image,options.resolution,options.detail);
+    status("正在提交智能超清…");
+    const startedAt = Date.now();
+    const id = await upscale.submit(key,payload);
+    upscaleTask = {id, snapshot, startedAt, label:"智能超清 · " + options.resolution.toUpperCase()};
+  } finally { if (temporary && source) { try { await source.delete(); } catch (_) {} } }
+  await resumeUpscale();
+}
+async function resumeUpscale() {
+  if (!upscaleTask) return;
+  const key = cvKey(), task = upscaleTask;
+  const started = Date.now();
+  for (let attempt=0; attempt<120 && Date.now()-started<600000; attempt++) {
+    status("智能超清处理中 · " + Math.floor((Date.now()-started)/1000) + " 秒\n任务 " + task.id + "；请勿修改待贴回的原文档。");
+    let next;
+    try { next = await upscale.query(key,task.id); }
+    catch(error) { if(error.terminal) upscaleTask=null; throw error; }
+    if (next) {
+      const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt);
+      upscaleTask = null;
+      if (entry.snapshot) await pastePending(entry);
+      else status("超清完成。");
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,5000));
+  }
+  status("超清仍在处理，可点击继续查询原任务，不会重复提交。",true);
+}
+async function editSelection() {
+  const apiKey = $("apiKey").value.trim();
+  if (!apiKey || /\s/.test(apiKey)) throw new Error("请先填写有效的 API Key。");
+  if (!references.length) throw new Error("图像编辑需要参考图，请使用选区参考或上传图片。");
+  const selectionIndex = references.findIndex(r=>r.snapshot);
+  const snapshot = selectionIndex < 0 ? null : validSnapshot(references[selectionIndex]);
+  const userPrompt = $("prompt").value.trim();
+  const input = fixedInput({prompt:userPrompt,watermark:false,images:references.map(r=>r.data)});
+  const body = snapshot ? editLogic.request(core,{...input,images:input.images.filter((_,i)=>i!==selectionIndex)},{...snapshot,image:references[selectionIndex].data},selectionIndex) : core.buildRequest(input);
+  if (!snapshot) body.prompt="图1是编辑主体，图2及后续图片是补充参考。按用户要求编辑图1，只输出编辑结果。"+body.prompt;
+  const started = Date.now();
+  const timer = setInterval(() => status("正在编辑选区 · " + Math.floor((Date.now() - started) / 1000) + " 秒\n请勿修改原文档。完成后自动贴回原位置。"), 1000);
+  let next;
+  try { next = await core.generate(apiKey, body); }
+  finally { clearInterval(timer); }
+  const entry = await showResult(next, "图像编辑", snapshot, Date.now()-started, userPrompt, "edit");
+  if(snapshot) await pastePending(entry);
+  else status("编辑完成。");
+}
+async function importImage(entry, asNewDocument) {
+  const targetId = !asNewDocument && ps.app.documents.length ? ps.app.activeDocument.id : null;
+  if (!asNewDocument && !targetId) throw new Error("请先打开一个文档，或选择“打开为新文档”。");
+  const file = entry.file;
+  {
+    await ps.core.executeAsModal(async () => {
+      if (asNewDocument) { await ps.app.open(file); return; }
+      const target = Array.from(ps.app.documents).find(doc => doc.id === targetId);
+      if (!target) throw new Error("目标文档已关闭，请重新选择置入目标。");
+      ps.app.activeDocument = target;
+      const responses = await ps.action.batchPlay([{
+        _obj: "placeEvent", null: { _path: fs.createSessionToken(file), _kind: "local" },
+        linked: false, freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      if (responses[0] && responses[0]._obj === "error") throw new Error("Photoshop 无法置入图片，请尝试打开为新文档。");
+      if (target.activeLayers.length) target.activeLayers[0].name = "PS编辑助手 · 生成图像";
+    }, { commandName: asNewDocument ? "打开 PS编辑助手图像" : "置入 PS编辑助手图像" });
+    status(asNewDocument ? "已打开为新文档。" : "已置入新智能对象图层，可继续移动和缩放。");
+  }
+}
+async function saveImage(entry) {
+  const file = await fs.getFileForSaving("ark-" + Date.now() + "." + entry.type, { types: [entry.type] });
+  if (!file) return;
+  await file.write(await entry.file.read({ format: storage.formats.binary }), { format: storage.formats.binary });
+  status("图片已保存到所选位置。");
+}
+async function init() {
+  if (initialized) return;
+  initialized = true;
+  setBusy(true);
+  try {
+    try {
+      const bytes = await storage.secureStorage.getItem(KEY);
+      $("apiKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
+      $("keyState").textContent = "已读取本机安全保存的 API Key。";
+    } catch (_) {}
+    try {
+      const bytes = await storage.secureStorage.getItem(CVKEY);
+      $("cvKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
+    } catch (_) {}
+    toggleAccount(!$("apiKey").value);
+    $("toggleAccount").addEventListener("click", () => toggleAccount(!accountOpen));
+    $("modeEdit").addEventListener("click", () => setMode("edit"));
+    $("modeUpscale").addEventListener("click", () => setMode("upscale"));
+    for (const size of ["4k","8k"]) $("res"+size).addEventListener("click",()=>{
+      if (busy) return; resolution=size;
+      for (const r of ["4k","8k"]) $("res"+r).className=r===size?"active":"";
+    });
+    $("discardUpscale").addEventListener("click",()=>{
+      if (busy) return; upscaleTask=null;setBusy(false);status("已停止跟踪本次任务；服务端任务仍可能执行并计费。重新超清会创建新任务。");
+    });
+    $("resumeUpscale").addEventListener("click",()=>guarded(resumeUpscale));
+    $("modeGenerate").addEventListener("click", () => setMode("generate"));
+    $("saveKey").addEventListener("click", () => guarded(async () => {
+      const credentials = [[KEY,$("apiKey").value.trim()],[CVKEY,$("cvKey").value.trim()]];
+      if (!credentials.some(pair=>pair[1])) throw new Error("请至少填写一个服务的密钥。");
+      for (const [,key] of credentials) if (key && /[^\x21-\x7e]/.test(key)) throw new Error("密钥不能包含空格或非英文字符。");
+      for (const [name,key] of credentials) if (key) await storage.secureStorage.setItem(name,key);
+      $("keyState").textContent = "已通过 Adobe 安全存储保存在此电脑。";
+      toggleAccount(false);
+      status("密钥已保存，准备就绪。");
+    }));
+    $("forgetKey").addEventListener("click", () => guarded(async () => {
+      for (const name of [KEY,CVKEY]) {
+        let exists = false;
+        try { await storage.secureStorage.getItem(name); exists=true; } catch (_) {}
+        if (exists) await storage.secureStorage.removeItem(name);
+      }
+      $("apiKey").value = ""; $("cvKey").value = "";
+      $("keyState").textContent = "本次会话密钥已清空；可读取的已保存密钥已删除。";
+      status("密钥已清除。");
+    }));
+    $("useSelection").addEventListener("click",()=>guarded(useSelection));
+    $("pasteReference").addEventListener("click",()=>guarded(()=>pasteReference(false)));
+    $("prompt").addEventListener("paste", event => {
+      if (busy) return;
+      const data = event.clipboardData;
+      const hasImage = data && ((data.types && Array.from(data.types).some(t=>/^image\//.test(t))) || (data.items && Array.from(data.items).some(item=>/^image\//.test(item.type))));
+      if (hasImage) { event.preventDefault(); guarded(()=>pasteReference(false,data)); }
+    });
+    // Some UXP builds do not dispatch paste to sp-textarea. The keyboard
+    // path reads the Clipboard API without cancelling native text paste.
+    $("prompt").addEventListener("keydown", async event => {
+      if ((event.ctrlKey||event.metaKey) && String(event.key).toLowerCase()==="v" && !event.repeat && !busy) {
+        let content;
+        try { content = await navigator.clipboard.read(); } catch (_) { return; }
+        let bytes = await clipboard.extract(content);
+        if (!bytes && navigator.clipboard.getContent) { try { bytes=await clipboard.extract(await navigator.clipboard.getContent()); } catch (_) {} }
+        if (bytes && !busy) await guarded(()=>addReferenceBytes(bytes,"粘贴图片"));
+        else if (!clipboard.hasText(content) && !busy) await guarded(()=>pasteReference(true));
+      }
+    });
+    $("addReference").addEventListener("click", () => guarded(pickReferences));
+    $("clearReference").addEventListener("click", () => { if (!busy) { const removed=references; references = []; removed.forEach(ref=>ref.file.delete().catch(()=>{})); referenceState(); setBusy(false); } });
+    $("run").addEventListener("click", () => guarded(runWithSelection));
+  } finally { setBusy(false); setMode("edit"); }
+}
+function mountPanel(rootNode) {
+  // Configure the actual host root, not only the authored HTML body's defaults.
+  if (rootNode && rootNode.style) {
+    rootNode.style.position = "relative";
+    rootNode.style.height = "100vh";
+    rootNode.style.width = "100%";
+    rootNode.style.overflow = "hidden";
+  }
+}
+entrypoints.setup({ panels: { arkCanvas: {
+  create: mountPanel,
+  show: async rootNode => { mountPanel(rootNode); await init(); }
+} } });
