@@ -6,7 +6,7 @@ Photoshop 2024（25.2）及以上 UXP 插件。图像生成与编辑固定 Seedr
 
 v0.8.2 将智能超清的参考图选择收进单行卡片，点击缩略图或图名即可切换；高级入口改为透明容器内绘制的皇冠。插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
 
-分发包位于 [`dist/PS-Edit-Assistant-0.8.2.ccx`](dist/PS-Edit-Assistant-0.8.2.ccx)，也可从 [v0.8.2 Release](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2) 下载。可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；完整 Windows/macOS 教程见 [INSTALL.md](INSTALL.md)。
+分发包位于 [`dist/PS-Edit-Assistant-0.8.2.ccx`](dist/PS-Edit-Assistant-0.8.2.ccx)，也可从 [v0.8.2 Release](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2) 下载。可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；无 UPIA 的 Mac 可尝试自动查找 UXP 目录的备用脚本。完整安装方法见 [INSTALL.md](INSTALL.md)。
 
 ## 可选高级应用
 
