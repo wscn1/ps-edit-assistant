@@ -26,10 +26,11 @@ function request(core, input, snapshot, selectionIndex = 0) {
   const { fixedInput } = require("./config.js");
   const images = (input.images || []).slice();
   images.splice(selectionIndex, 0, snapshot.image);
-  const body = core.buildRequest(fixedInput({ ...input, transparent: false, images }));
-  body.background = "opaque";
+  const body = core.buildRequest(fixedInput({ ...input, images }));
+  body.background = input.transparent ? "transparent" : "opaque";
   const target = "图" + (selectionIndex + 1);
-  body.prompt = target + "是需要编辑的选区，其余图片是补充参考。按用户要求使用参考细节，只输出" + target + "的编辑结果。编辑" + target + "，保持原有构图、透视、光照和四周边缘内容连贯，保持与参考图相同的宽高比（" + snapshot.width + ":" + snapshot.height + "），不要增加边框，不要改变视角。仅执行以下编辑要求：" + body.prompt;
+  const backgroundGuide = input.transparent ? "输出带透明背景的主体，保留自然的半透明边缘，不要补画原背景。" : "保持四周边缘内容连贯。";
+  body.prompt = target + "是需要编辑的选区，其余图片是补充参考。按用户要求使用参考细节，只输出" + target + "的编辑结果。编辑" + target + "，保持原有构图、透视、光照，" + backgroundGuide + "保持与参考图相同的宽高比（" + snapshot.width + ":" + snapshot.height + "），不要增加边框，不要改变视角。仅执行以下编辑要求：" + body.prompt;
   return body;
 }
 function verifyTarget(doc, snapshot) {

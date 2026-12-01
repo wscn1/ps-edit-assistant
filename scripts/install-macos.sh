@@ -2,14 +2,24 @@
 set -eu
 
 project_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-package_path="$project_root/dist/PS-Edit-Assistant-0.6.1.ccx"
+version=$(awk -F '"' '/"version"[[:space:]]*:/ {print $4; exit}' "$project_root/plugin/manifest.json")
+if [ -z "$version" ]; then
+  printf '插件清单缺少版本号。\n' >&2
+  exit 1
+fi
+package_name="PS-Edit-Assistant-$version.ccx"
+package_path="$project_root/dist/$package_name"
 checksums_path="$project_root/dist/SHA256SUMS"
 
 if [ ! -f "$package_path" ]; then
   printf '找不到 CCX 包：%s\n' "$package_path" >&2
   exit 1
 fi
-expected=$(awk 'NR==1 { print $1 }' "$checksums_path")
+expected=$(awk -v name="$package_name" '$2 == name {print $1; exit}' "$checksums_path")
+if [ -z "$expected" ]; then
+  printf 'SHA256SUMS 中没有 %s 的校验值。\n' "$package_name" >&2
+  exit 1
+fi
 actual=$(shasum -a 256 "$package_path" | awk '{ print $1 }')
 if [ "$actual" != "$expected" ]; then
   printf 'CCX 的 SHA-256 与发布清单不符，已停止安装。\n' >&2

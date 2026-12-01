@@ -34,20 +34,24 @@ async function pasteClipboard() {
   let file;
   await ps.core.executeAsModal(async context=>{
     const previous=ps.app.documents.length?ps.app.activeDocument:null;
-    let doc;
+    let doc,stage="创建临时文档";
     try {
       doc=await ps.app.documents.add({width:16,height:16,resolution:72,mode:"RGBColorMode",fill:"transparent",name:"PS编辑助手 · 剪贴板临时图像"});
       await context.hostControl.registerAutoCloseDocument(doc.id);
-      const layer=await doc.paste();
-      if(!layer)throw new Error("剪贴板中没有可粘贴图片，请使用复制图片或截图。");
+      stage="粘贴截图";
+      await doc.paste();
+      // Photoshop may resolve paste without a Layer return value. Reveal All
+      // expands the 16px canvas to the full pasted bitmap without resampling.
+      stage="展开截图画布";
       await doc.revealAll();
-      await doc.crop(layer.boundsNoEffects);
+      stage="保存截图";
       const folder=await storage.localFileSystem.getTemporaryFolder();
       file=await folder.createFile("clipboard-"+Date.now()+".png",{overwrite:true});
       await doc.saveAs.png(file,{},true);
     } catch(error) {
       if(file){try{await file.delete();}catch(_){} file=null;}
-      throw new Error("无法粘贴剪贴板图片，请复制图片内容或使用上传图片。" );
+      const detail=error && (error.message || String(error));
+      throw new Error("Photoshop 读取截图失败（"+stage+"）："+(detail && detail!=="undefined"?detail:"剪贴板可能没有可用的图像数据"));
     } finally {
       if(doc)doc.closeWithoutSaving();
       if(previous && Array.from(ps.app.documents).some(d=>d.id===previous.id))ps.app.activeDocument=previous;

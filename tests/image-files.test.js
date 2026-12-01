@@ -19,10 +19,19 @@ test('ratio failure and encoder failure close only the temporary document',async
 test('native clipboard fallback creates only a temporary document and restores previous document',async()=>{
  const calls=[];const previous={id:1};let deleted=false;
  const file={async delete(){deleted=true;}};
- const doc={id:2,async paste(){calls.push('paste');return{boundsNoEffects:{left:0,top:0,right:500,bottom:300}};},async revealAll(){calls.push('reveal');},async crop(bounds){assert.equal(bounds.right,500);calls.push('crop');},saveAs:{async png(f){assert.equal(f,file);calls.push('save');}},closeWithoutSaving(){calls.push('close');}};
+ const doc={id:2,async paste(){calls.push('paste');},async revealAll(){calls.push('reveal');},saveAs:{async png(f){assert.equal(f,file);calls.push('save');}},closeWithoutSaving(){calls.push('close');}};
  const documents=[previous];documents.add=async()=>doc;
  const ps={app:{documents,activeDocument:previous},core:{async executeAsModal(fn){await fn({hostControl:{async registerAutoCloseDocument(id){assert.equal(id,2);}}});}}};
  const sandbox={module:{exports:{}},require(name){return name==='photoshop'?ps:{storage:{localFileSystem:{async getTemporaryFolder(){return{async createFile(){return file;}};}}}};}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../plugin/image-files'),'utf8'),sandbox);
- assert.equal(await sandbox.module.exports.pasteClipboard(),file);assert.deepEqual(calls,['paste','reveal','crop','save','close']);assert.equal(ps.app.activeDocument,previous);assert.equal(deleted,false);
+ assert.equal(await sandbox.module.exports.pasteClipboard(),file);assert.deepEqual(calls,['paste','reveal','save','close']);assert.equal(ps.app.activeDocument,previous);assert.equal(deleted,false);
+});
+test('undefined native paste failures report the failed stage instead of undefined',async()=>{
+ const previous={id:1};const doc={id:2,async paste(){throw undefined;},closeWithoutSaving(){}};
+ const documents=[previous];documents.add=async()=>doc;
+ const ps={app:{documents,activeDocument:previous},core:{async executeAsModal(fn){await fn({hostControl:{async registerAutoCloseDocument(){}}});}}};
+ const sandbox={module:{exports:{}},require(name){return name==='photoshop'?ps:{storage:{localFileSystem:{}}};}};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../plugin/image-files'),'utf8'),sandbox);
+ await assert.rejects(sandbox.module.exports.pasteClipboard(),/粘贴截图.*剪贴板可能没有可用的图像数据/);
+ assert.equal(ps.app.activeDocument,previous);
 });

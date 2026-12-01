@@ -1,8 +1,10 @@
 # 安装 PS编辑助手
 
-适用 Photoshop 2024（25.0）及更新版本。Windows 和 macOS 使用同一个 `dist/PS-Edit-Assistant-0.6.1.ccx`；两平台的基础安装步骤相同。macOS 的插件功能尚未实机验收。
+当前分发包为 `dist/PS-Edit-Assistant-0.8.1.ccx`，支持 Photoshop 25.2 及以上。
 
-安装之前，请确认已安装 Adobe Creative Cloud 桌面应用和 Photoshop。保存正在编辑的 PSD 后再重启 Photoshop。插件内的两种 API Key 由用户自行填写；仓库和 CCX 不包含密钥。
+Windows 和 macOS 使用同一个 CCX；两平台的基础安装步骤相同。macOS 的插件功能尚未实机验收。
+
+安装之前，请确认已安装 Adobe Creative Cloud 桌面应用和 Photoshop。保存正在编辑的 PSD 后再重启 Photoshop。火山方舟、智能超清和可选的 RunningHub API Key 由用户自行在插件内填写；仓库和 CCX 不包含密钥。
 
 ## 方法一：让 agent 命令行安装
 
@@ -32,10 +34,10 @@ sh scripts/install-macos.sh
 
 ## 方法二：Creative Cloud 图形安装
 
-1. 从本仓库的 `dist/` 文件夹下载 `PS-Edit-Assistant-0.6.1.ccx`。
+1. 从本仓库的 `dist/` 文件夹或 [v0.8.1 Release](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.1) 下载 `PS-Edit-Assistant-0.8.1.ccx`。
 2. 双击 CCX，Creative Cloud 桌面应用会显示来自 Marketplace 外部的插件提示；确认来源是本仓库后选择安装。
 3. 查看权限请求并完成安装。安装成功后可在 Creative Cloud 的“管理插件”中确认。
-4. 保存文档并重启 Photoshop，在“增效工具”菜单打开“PS编辑助手”。打开“账号设置”，分别填写自己的火山方舟和智能超清 API Key。
+4. 保存文档并重启 Photoshop，在“增效工具”菜单打开“PS编辑助手”。打开“账号设置”，按需填写自己的火山方舟、智能超清或 RunningHub API Key。
 
 这是 Adobe 提供的独立分发插件安装流程。[官方 CCX 安装步骤](https://developer.adobe.com/uxp/guides/how-to/distribution/install/)。
 
@@ -45,4 +47,4 @@ sh scripts/install-macos.sh
 
 ## 验证与更新
 
-安装后在面板底部确认版本为 `0.6.1`。如果仍显示旧版，先保存文档并重启 Photoshop。更新时使用新版 CCX 或新版仓库脚本安装，相同插件 ID 会覆盖先前版本。出现安装错误时在 Creative Cloud 提示中打开“详细信息”查看日志；请勿把 API Key 发给维护者。
+安装后在面板底部确认版本为 `PS编辑助手·AYU·0.8.1`。如果仍显示旧版，先保存文档并重启 Photoshop。更新时使用新版 CCX 或新版仓库脚本安装，相同插件 ID 会覆盖先前版本。出现安装错误时在 Creative Cloud 提示中打开“详细信息”查看日志；请勿把 API Key 发给维护者。

@@ -33,7 +33,8 @@ test("edit always requests fixed 5.5 and literal 2K, with crop ratio in prompt",
   const input={model:"ep-test",prompt:"鎹㈡垚绾㈣壊",family:"5.5",size:"2K",images:["external"],transparent:true};
   for(const [width,height] of [[16,256],[256,16],[330,540],[1000,1000]]) {
     const r=logic.request(core,input,{width,height,image:"captured"});
-    assert.deepEqual(r.image,["captured","external"]); assert.equal(r.background,"opaque");
+    assert.deepEqual(r.image,["captured","external"]); assert.equal(r.background,"transparent");
+    assert.match(r.prompt,/透明背景/);
     assert.equal(r.output_format,"png"); assert.ok(r.prompt.includes("鎹㈡垚绾㈣壊"));
     assert.equal(r.size,"2K");
     assert.equal(r.model,"doubao-seedream-5-5-261028");
@@ -43,6 +44,8 @@ test("edit always requests fixed 5.5 and literal 2K, with crop ratio in prompt",
   assert.equal(logic.request(core,{...input,family:"4.0",size:"4K",model:"old"},{width:100,height:100,image:"x"}).size,"2K");
   const reordered=logic.request(core,input,{width:100,height:100,image:"captured"},1);
   assert.deepEqual(reordered.image,["external","captured"]);assert.match(reordered.prompt,/图2是需要编辑的选区/);
+  const opaque=logic.request(core,{...input,transparent:false},{width:100,height:100,image:"captured"});
+  assert.equal(opaque.background,"opaque");assert.doesNotMatch(opaque.prompt,/透明背景/);
 });
 test("paste protects original document identity, canvas and history", () => {
   const snap={documentID:1,documentWidth:100,documentHeight:100,historyID:3};

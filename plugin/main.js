@@ -9,6 +9,7 @@ const fs = storage.localFileSystem;
 const upscale = require("./upscale.js");
 const imageFiles = require("./image-files.js");
 const clipboard = require("./clipboard.js");
+const runninghub = require("./runninghub.js");
 const history = [];
 let upscaleReference = null;
 let referenceButtons = [];
@@ -17,6 +18,7 @@ let serial = 0;
 let resolution = "4k";
 let upscaleTask = null;
 const CVKEY = "cv-upscale-api-key";
+const RHKEY = "runninghub-api-key";
 const KEY = "ark-api-key";
 const $ = id => document.getElementById(id);
 let references = [];
@@ -24,11 +26,43 @@ let busy = false;
 let initialized = false;
 let mode = "edit";
 let accountOpen = false;
+let advancedOpen = false;
+let advancedApp = null;
+let advancedSource = null;
+let runninghubTask = null;
+const advancedButtons = [];
+let imagePasteEventAt = 0;
 function status(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
 function toggleAccount(open) {
   accountOpen = open;
   $("accountPanel").style.display = open ? "block" : "none";
   $("toggleAccount").textContent = open ? "收起账号" : "账号设置";
+}
+function toggleAdvanced(open) {
+  if (busy) return;
+  advancedOpen = open;
+  $("standardPanel").style.display = open ? "none" : "block";
+  $("advancedPanel").style.display = open ? "block" : "none";
+  $("advancedToggle").setAttribute("aria-pressed", open ? "true" : "false");
+}
+function selectAdvancedApp(id) {
+  if (busy) return;
+  advancedApp = runninghub.app(id);
+  $("advancedTitle").textContent = advancedApp.name;
+  $("advancedWork").style.display = "block";
+  $("advancedRun").textContent = "开始" + advancedApp.action;
+  advancedButtons.forEach(button => { button.className = button.appId === id ? "active" : ""; });
+}
+function renderAdvancedApps() {
+  const host = $("advancedList");
+  for (const app of Object.values(runninghub.APPS)) {
+    const item = document.createElement("button");
+    item.textContent = app.name;
+    item.appId = app.id;
+    item.addEventListener("click", () => selectAdvancedApp(app.id));
+    host.appendChild(item);
+    advancedButtons.push(item);
+  }
 }
 function setMode(next, force = false) {
   if (busy && !force) return;
@@ -37,7 +71,7 @@ function setMode(next, force = false) {
     $(id).className = mode === value ? "mode active" : "mode";
     $(id).setAttribute("aria-pressed", mode === value ? "true" : "false");
   }
-  $("generateOptions").style.display = mode === "generate" ? "block" : "none";
+  $("backgroundOptions").style.display = mode === "upscale" ? "none" : "block";
   $("upscaleOptions").style.display = mode === "upscale" ? "block" : "none";
   $("promptArea").style.display = mode === "upscale" ? "none" : "block";
   $("prompt").setAttribute("placeholder", mode === "edit" ? "例如：保持图1背景不变，参考图2的车辆细节修复图1车身。" : "描述画面，可用图1、图2指定参考内容…");
@@ -46,13 +80,19 @@ function setMode(next, force = false) {
 }
 function setBusy(value) {
   busy = value;
-  ["run", "modeUpscale", "cvKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent"].forEach(id => { $(id).disabled = value; });
+  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun"].forEach(id => { $(id).disabled = value; });
   referenceButtons.forEach(button => { button.disabled = value; });
+  advancedButtons.forEach(button => { button.disabled = value; });
   historyButtons.forEach(button => { button.disabled = value; });
   $("discardUpscale").style.display = upscaleTask ? "block" : "none";
   $("discardUpscale").disabled = value || !upscaleTask;
   $("resumeUpscale").disabled = value || !upscaleTask;
   $("resumeUpscale").style.display = upscaleTask ? "block" : "none";
+  $("advancedResume").style.display = runninghubTask ? "block" : "none";
+  $("advancedDiscard").style.display = runninghubTask ? "block" : "none";
+  $("advancedResume").disabled = value || !runninghubTask;
+  $("advancedDiscard").disabled = value || !runninghubTask;
+  $("advancedRun").textContent = value ? "正在处理…" : "开始" + (advancedApp ? advancedApp.action : "处理");
   $("run").textContent = value ? "正在处理…" : mode === "edit" ? (references.some(r=>r.snapshot) ? "编辑并贴回选区" : "开始图像编辑") : mode === "upscale" ? "开始智能超清" : "生成图片";
 }
 async function guarded(action) {
@@ -130,25 +170,33 @@ async function pickReferences() {
   }
 }
 async function pasteReference(quiet=false, eventData=null) {
-  let content,bytes;
-  if (eventData) { try { bytes=await clipboard.extract(eventData); } catch (_) {} }
+  const bytes = await clipboardBytes(eventData, quiet);
+  if (!bytes) return;
+  await addReferenceBytes(bytes,"粘贴图片");status("已将剪贴板图片添加到参考图。");
+}
+async function clipboardBytes(eventData=null, quiet=false) {
+  let content, bytes, readError;
+  if (eventData) { try { bytes = await clipboard.extract(eventData); } catch (error) { readError = error; } }
   if (!bytes && typeof navigator !== "undefined" && navigator.clipboard) {
-    try { content=await navigator.clipboard.read();bytes=await clipboard.extract(content); } catch (_) { /* Native Photoshop paste also supports Windows bitmap formats. */ }
-    if (!bytes && navigator.clipboard.getContent) { try { content=await navigator.clipboard.getContent(); bytes=await clipboard.extract(content); } catch (_) {} }
+    for (const method of ["read", "getContent"]) {
+      if (!navigator.clipboard[method]) continue;
+      try { content = await navigator.clipboard[method](); bytes = await clipboard.extract(content); if (bytes) break; }
+      catch (error) { readError = error; }
+    }
   }
-  if(bytes){await addReferenceBytes(bytes,"粘贴图片");status("已将剪贴板图片添加到参考图。");return;}
-  // For the explicit button, try Photoshop's native clipboard even when
-  // Windows advertises both a text label and a DIB image.
+  if (bytes) return bytes;
+  const formats = content && (Object.keys(content).concat(content.types ? Array.from(content.types) : []));
+  const imageAdvertised = formats && formats.some(type => /^image\//i.test(type));
+  if (quiet && clipboard.hasText(content || eventData) && !imageAdvertised) return null;
   let file;
   try { file=await imageFiles.pasteClipboard(); }
-  catch (error) { if (!quiet) throw error; return; }
-  try {await addReferenceBytes(new Uint8Array(await file.read({format:storage.formats.binary})),"粘贴图片");}
+  catch (error) { if (!quiet) throw new Error(error.message + (readError ? " 剪贴板接口：" + readError.message : "")); return null; }
+  try { return new Uint8Array(await file.read({format:storage.formats.binary})); }
   finally {try{await file.delete();}catch(_){}}
-  status("已将剪贴板图片添加到参考图。");
 }
-function validSnapshot(ref) {
+function validSnapshot(ref, percent=Number($("blendPercent").value)) {
   if(!ref || !ref.snapshot)return null;
-  const snapshot={...ref.snapshot,percent:Number($("blendPercent").value)};
+  const snapshot={...ref.snapshot,percent};
   editLogic.verifyTarget(Array.from(ps.app.documents).find(doc=>doc.id===snapshot.documentID),snapshot);
   return snapshot;
 }
@@ -203,7 +251,7 @@ async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceM
   button(row,"置入",()=>importImage(entry,false));
   button(row,"新文档",()=>importImage(entry,true));
   button(row,"保存",()=>saveImage(entry));
-  button(row,"超清",()=>startUpscale(entry));
+  if (!runninghub.APPS[entry.sourceMode]) button(row,"超清",()=>startUpscale(entry));
   if (snapshot) {
     entry.retry = button(row,"重试贴回",()=>pastePending(entry));
   }
@@ -292,7 +340,7 @@ async function resumeUpscale() {
     try { next = await upscale.query(key,task.id); }
     catch(error) { if(error.terminal) upscaleTask=null; throw error; }
     if (next) {
-      const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt);
+      const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
       upscaleTask = null;
       if (entry.snapshot) await pastePending(entry);
       else status("超清完成。");
@@ -309,8 +357,9 @@ async function editSelection() {
   const selectionIndex = references.findIndex(r=>r.snapshot);
   const snapshot = selectionIndex < 0 ? null : validSnapshot(references[selectionIndex]);
   const userPrompt = $("prompt").value.trim();
-  const input = fixedInput({prompt:userPrompt,watermark:false,images:references.map(r=>r.data)});
+  const input = fixedInput({prompt:userPrompt,transparent:$("transparent").checked,watermark:false,images:references.map(r=>r.data)});
   const body = snapshot ? editLogic.request(core,{...input,images:input.images.filter((_,i)=>i!==selectionIndex)},{...snapshot,image:references[selectionIndex].data},selectionIndex) : core.buildRequest(input);
+  if (!snapshot && !input.transparent) body.background = "opaque";
   if (!snapshot) body.prompt="图1是编辑主体，图2及后续图片是补充参考。按用户要求编辑图1，只输出编辑结果。"+body.prompt;
   const started = Date.now();
   const timer = setInterval(() => status("正在编辑选区 · " + Math.floor((Date.now() - started) / 1000) + " 秒\n请勿修改原文档。完成后自动贴回原位置。"), 1000);
@@ -348,6 +397,72 @@ async function saveImage(entry) {
   await file.write(await entry.file.read({ format: storage.formats.binary }), { format: storage.formats.binary });
   status("图片已保存到所选位置。");
 }
+async function chooseAdvancedSource(bytes, name, snapshot=null) {
+  const type = core.imageType(bytes);
+  if (bytes.length > 30 * 1024 * 1024) throw new Error("输入图片不能超过 30MB。");
+  const file = await writeTemp(bytes, type);
+  const previous = advancedSource;
+  advancedSource = {file, type, name, snapshot};
+  $("advancedSourceName").textContent = name;
+  try { $("advancedSourcePreview").src = "data:image/jpeg;base64," + await imageFiles.jpeg(file,240,160000,false); $("advancedSourcePreview").style.display = "block"; }
+  catch (_) { $("advancedSourcePreview").style.display = "none"; }
+  if (previous) { try { await previous.file.delete(); } catch (_) {} }
+}
+async function advancedSelection() {
+  const snapshot = await selectionEdit.capture(Number($("advancedBlendPercent").value));
+  const bytes = core.decode(snapshot.image.split(",")[1]);
+  delete snapshot.image;
+  await chooseAdvancedSource(bytes, "画布选区", snapshot);
+  status("已选取画布区域。");
+}
+async function advancedUpload() {
+  const file = await fs.getFileForOpening({types:["png","jpg","jpeg"]});
+  if (!file) return;
+  const bytes = new Uint8Array(await file.read({format:storage.formats.binary}));
+  await chooseAdvancedSource(bytes, file.name);
+  status("已选择图片。");
+}
+async function advancedPaste() {
+  const bytes = await clipboardBytes();
+  if (!bytes) throw new Error("剪贴板中没有可用图片，请重新截图后点击粘贴图片。");
+  await chooseAdvancedSource(bytes, "粘贴图片");
+  status("已从剪贴板选择图片。");
+}
+async function startRunninghub() {
+  if (!advancedApp) throw new Error("请先选择高级应用。");
+  if (!advancedSource) throw new Error("请先使用选区、上传或粘贴图片。");
+  if (runninghubTask) throw new Error("已有任务待完成，可继续查询原任务。");
+  const apiKey = runninghub.key($("rhKey").value);
+  const snapshot = advancedSource.snapshot ? validSnapshot(advancedSource,Number($("advancedBlendPercent").value)) : null;
+  const bytes = new Uint8Array(await advancedSource.file.read({format:storage.formats.binary}));
+  const startedAt = Date.now();
+  status("正在上传图片到 RunningHub…");
+  const fileName = await runninghub.upload(apiKey, bytes, advancedSource.type);
+  status("正在提交" + advancedApp.action + "任务…");
+  const taskId = await runninghub.submit(apiKey, advancedApp.id, fileName);
+  runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt};
+  await resumeRunninghub();
+}
+async function resumeRunninghub() {
+  if (!runninghubTask) return;
+  const apiKey = runninghub.key($("rhKey").value), task = runninghubTask;
+  const started = Date.now();
+  for (let attempt=0; attempt<120 && Date.now()-started<600000; attempt++) {
+    status(task.label + "处理中 · " + Math.floor((Date.now()-task.startedAt)/1000) + " 秒");
+    let next;
+    try { next = await runninghub.query(apiKey,task.taskId,task.appId); }
+    catch (error) { if (error.terminal) runninghubTask=null; throw error; }
+    if (next) {
+      const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
+      runninghubTask=null;
+      if (entry.snapshot) await pastePending(entry);
+      else status(task.label + "完成，可置入当前文档。");
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,5000));
+  }
+  status("任务仍在处理，可继续查询原任务，不会重复提交。",true);
+}
 async function init() {
   if (initialized) return;
   initialized = true;
@@ -362,8 +477,21 @@ async function init() {
       const bytes = await storage.secureStorage.getItem(CVKEY);
       $("cvKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
     } catch (_) {}
+    try {
+      const bytes = await storage.secureStorage.getItem(RHKEY);
+      $("rhKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
+    } catch (_) {}
+    renderAdvancedApps();
     toggleAccount(!$("apiKey").value);
     $("toggleAccount").addEventListener("click", () => toggleAccount(!accountOpen));
+    $("advancedToggle").addEventListener("click", () => toggleAdvanced(!advancedOpen));
+    $("advancedBack").addEventListener("click", () => toggleAdvanced(false));
+    $("advancedSelection").addEventListener("click", () => guarded(advancedSelection));
+    $("advancedUpload").addEventListener("click", () => guarded(advancedUpload));
+    $("advancedPaste").addEventListener("click", () => guarded(advancedPaste));
+    $("advancedRun").addEventListener("click", () => guarded(startRunninghub));
+    $("advancedResume").addEventListener("click", () => guarded(resumeRunninghub));
+    $("advancedDiscard").addEventListener("click", () => { if (busy) return; runninghubTask=null;setBusy(false);status("已停止查询；服务端任务仍可能执行和计费。"); });
     $("modeEdit").addEventListener("click", () => setMode("edit"));
     $("modeUpscale").addEventListener("click", () => setMode("upscale"));
     for (const size of ["4k","8k"]) $("res"+size).addEventListener("click",()=>{
@@ -376,7 +504,7 @@ async function init() {
     $("resumeUpscale").addEventListener("click",()=>guarded(resumeUpscale));
     $("modeGenerate").addEventListener("click", () => setMode("generate"));
     $("saveKey").addEventListener("click", () => guarded(async () => {
-      const credentials = [[KEY,$("apiKey").value.trim()],[CVKEY,$("cvKey").value.trim()]];
+      const credentials = [[KEY,$("apiKey").value.trim()],[CVKEY,$("cvKey").value.trim()],[RHKEY,$("rhKey").value.trim()]];
       if (!credentials.some(pair=>pair[1])) throw new Error("请至少填写一个服务的密钥。");
       for (const [,key] of credentials) if (key && /[^\x21-\x7e]/.test(key)) throw new Error("密钥不能包含空格或非英文字符。");
       for (const [name,key] of credentials) if (key) await storage.secureStorage.setItem(name,key);
@@ -385,12 +513,12 @@ async function init() {
       status("密钥已保存，准备就绪。");
     }));
     $("forgetKey").addEventListener("click", () => guarded(async () => {
-      for (const name of [KEY,CVKEY]) {
+      for (const name of [KEY,CVKEY,RHKEY]) {
         let exists = false;
         try { await storage.secureStorage.getItem(name); exists=true; } catch (_) {}
         if (exists) await storage.secureStorage.removeItem(name);
       }
-      $("apiKey").value = ""; $("cvKey").value = "";
+      $("apiKey").value = ""; $("cvKey").value = ""; $("rhKey").value = "";
       $("keyState").textContent = "本次会话密钥已清空；可读取的已保存密钥已删除。";
       status("密钥已清除。");
     }));
@@ -400,18 +528,16 @@ async function init() {
       if (busy) return;
       const data = event.clipboardData;
       const hasImage = data && ((data.types && Array.from(data.types).some(t=>/^image\//.test(t))) || (data.items && Array.from(data.items).some(item=>/^image\//.test(item.type))));
-      if (hasImage) { event.preventDefault(); guarded(()=>pasteReference(false,data)); }
+      if (hasImage) { imagePasteEventAt = Date.now(); event.preventDefault(); guarded(()=>pasteReference(false,data)); }
     });
     // Some UXP builds do not dispatch paste to sp-textarea. The keyboard
     // path reads the Clipboard API without cancelling native text paste.
     $("prompt").addEventListener("keydown", async event => {
       if ((event.ctrlKey||event.metaKey) && String(event.key).toLowerCase()==="v" && !event.repeat && !busy) {
-        let content;
-        try { content = await navigator.clipboard.read(); } catch (_) { return; }
-        let bytes = await clipboard.extract(content);
-        if (!bytes && navigator.clipboard.getContent) { try { bytes=await clipboard.extract(await navigator.clipboard.getContent()); } catch (_) {} }
-        if (bytes && !busy) await guarded(()=>addReferenceBytes(bytes,"粘贴图片"));
-        else if (!clipboard.hasText(content) && !busy) await guarded(()=>pasteReference(true));
+        const startedAt = Date.now();
+        const bytes = await clipboardBytes(null,true);
+        if (imagePasteEventAt >= startedAt) return;
+        if (bytes && !busy) await guarded(async()=>{ await addReferenceBytes(bytes,"粘贴图片");status("已将剪贴板图片添加到参考图。"); });
       }
     });
     $("addReference").addEventListener("click", () => guarded(pickReferences));

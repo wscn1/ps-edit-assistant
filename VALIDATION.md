@@ -1,4 +1,38 @@
-# v0.6.1 验证记录
+# v0.8.1 本机验证记录
+
+图像编辑与图像生成共用“透明背景”开关。图像编辑使用选区时，Seedream 5.5 请求发送 `background: transparent` 与 `output_format: png`，提示词引导保留主体和半透明边缘；仅上传参考图的编辑也使用相同参数。关闭开关时编辑请求明确发送 `background: opaque`。原有智能对象贴回和羽化流程不变；透明区域贴在原图上时会露出底层图像，结果卡中的 PNG 仍可保存或置入。
+
+`npm run check` 通过，`npm test` 51 项通过。CCX ZIP 校验通过，SHA-256 为 `ff20a6f8037ba7b8a195e5e96ed9ace20b252cd90f69bb852b1af1f12f4ce880`。Adobe UPIA 返回 `Installation Successful ... for all users`，退出码 0。Photoshop 仍在运行，需保存文档并手动重启后确认面板底部为 0.8.1。尚未发起付费模型调用；透明背景、截图粘贴及 RunningHub 工作流仍需在 Photoshop 中实机验证。
+
+---
+
+## v0.8.0 本机验证记录
+
+高级入口改用透明背景的本地 SVG 皇冠（仅简单矢量路径），底部文字为 `PS编辑助手·AYU·0.8.0`。新增 RunningHub 工作流 Z-Image 去伪存真（工作流 `2090648367851466753`，上传节点 `51`，最终保存节点 `310`）和 FLUX 提质增速高清放大（工作流 `2068164749141037057`，上传节点 `136`，最终保存节点 `101`）。三项高级应用共享选区、上传、粘贴及贴回羽化界面，标准智能超清仍是独立服务。成功任务只读取对应最终保存节点，避免取中途预览图。
+
+`npm run check` 通过，`npm test` 50 项通过；CCX ZIP 校验通过，SHA-256 为 `d25ca1013aded394f4536842d26d2eb03a1dca8dc4127369bbc39169038856bd`。Adobe UPIA 报告 `Installation Successful ... for all users`，退出码 0。Photoshop 仍在运行，需保存文档并手动重启后确认面板底部为 0.8.0。SVG 在 UXP 内的实际显示、真实 RunningHub 付费任务与截图粘贴仍待本机验证；未发布到 GitHub。
+
+---
+
+## v0.7.1 本机验证记录
+
+高级功能入口使用随包 PNG 皇冠图标，避免 UXP 内联 SVG 显示为方框；Kandinsky 工作面板新增独立的 0–70%、每档 5% 的贴回边缘过渡设置，并在捕获选区及最终贴回时使用。参考图排序把手固定为 22px 宽。截图粘贴回退改为在 Photoshop 临时文档中粘贴后直接“显示全部”并保存 PNG，不依赖 `Document.paste()` 的返回值；失败提示包含具体步骤，不再出现无上下文的 `undefined`。
+
+`npm run check` 通过，`npm test` 47 项通过，包括 Kandinsky 独立羽化值、原生剪贴板回退和异常信息处理。`dist/PS-Edit-Assistant-0.7.1.ccx` ZIP 校验通过，包含皇冠 PNG 与 0.7.1 清单，SHA-256 为 `67c42464d3fe4e286d98350dccac0683dc2312fb6038fb0cc3311d3cdd9847f9`。Adobe UPIA 返回 `Installation Successful ... for all users`，退出码 0。当前 Photoshop 仍在运行；保存文档并手动重启后，面板底部应显示 0.7.1。真实截图剪贴板和 RunningHub 网络调用仍需在 Photoshop 内测试；本版尚未发布到 GitHub。
+
+---
+
+## v0.7.0 本机验证记录
+
+本机源码增加独立的 RunningHub 高级应用入口和 Kandinsky 放大降噪工作面板；现有智能超清接口、尺寸档位和 Key 保持独立。局部重绘未接入。提示词 Ctrl+V 在 Clipboard API 报错时改走 Photoshop 临时文档粘贴，并保留具体错误供实机排查。
+
+`npm test`：46 项离线测试通过，包含 RunningHub 图片上传、固定 AI 应用节点映射、任务续查、结果下载不附带 Key、选区贴回和剪贴板异常回退。`npm run check`：插件 JavaScript 语法检查通过。
+
+尚未在 Photoshop 内验证网络、剪贴板来源或执行付费 RunningHub 任务；未推送 GitHub。已生成 `dist/PS-Edit-Assistant-0.7.0.ccx`，SHA-256 为 `338588ee2e4549ffa64f0331f9e4388461f7dd42a05451ca92e90dc91d63122c`，Adobe UPIA 报告 `Installation Successful ... for all users`。当前 Photoshop 仍在运行，须先保存文档并手动重启，再确认面板底部显示 0.7.0。本机依次验证选区、上传、粘贴三种输入，以及输出置入和“继续查询”。
+
+---
+
+## v0.6.1 验证记录
 
 本版修正账号面板展开时误用横向 flex 布局造成的字段挤压，并将账号操作、参考图操作和结果操作按钮改为稳定的等宽双列 flex 排列。参考图清空操作移至标题行。布局未使用 UXP 不支持的 CSS Grid。
 

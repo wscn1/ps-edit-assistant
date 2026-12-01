@@ -16,6 +16,16 @@ button.small{height:24px;min-height:24px;padding:0 6px;}
 button.wide{display:block;width:100%;margin:6px 0;}
 .topline,.row{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;}
 .topline{justify-content:flex-end;margin-bottom:10px;}
+.advancedToggle{width:26px;min-width:26px;height:24px;min-height:24px;padding:3px;margin-right:auto;background:transparent;border-color:transparent;}
+.advancedToggle img{display:block;width:18px;height:18px;margin:auto;object-fit:contain;}
+.advancedToggle:hover,.advancedToggle[aria-pressed="true"]{background:transparent;border-color:transparent;opacity:.75;}
+.advancedList{display:block;margin:8px 0;}
+.advancedList button{display:block;width:100%;height:36px;text-align:left;margin:5px 0;padding:0 10px;}
+.advancedList button.active{border-color:#4b9cff;}
+.advancedSources{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0;}
+.advancedSources button{flex:1 1 44%;min-width:0;}
+#advancedSourceName{overflow-wrap:anywhere;}
+.advancedSourcePreview{display:block;max-width:100%;max-height:160px;object-fit:contain;margin:8px 0;border:1px solid var(--uxp-host-border-color);border-radius:3px;}
 .row button{margin:4px 4px 0 0;}
 #accountPanel{width:100%;min-width:0;}
 .accountField{display:block;width:100%;min-width:0;margin:0 0 10px;}
@@ -48,7 +58,7 @@ sp-checkbox{margin:6px 0;}
 .referenceCard,.resultCard{animation:appear .18s ease-out;}
 .referenceCard.dragging{opacity:.6;}
 .referenceCard.dropTarget{border-color:#4b9cff;}
-.dragHandle{cursor:grab;margin-right:5px;touch-action:none;letter-spacing:-2px;}
+.dragHandle{display:block;flex:0 0 22px;width:22px;min-width:22px;max-width:22px;padding:0;margin-right:5px;cursor:grab;touch-action:none;letter-spacing:-2px;text-align:center;}
 .referenceThumb{width:44px;height:44px;object-fit:contain;flex-shrink:0;margin-right:7px;}
 .referenceInfo{flex:1;min-width:0;}
 .referenceInfo p{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0 0 3px;}

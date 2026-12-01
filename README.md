@@ -1,12 +1,22 @@
-# PS编辑助手 v0.6.1
+# PS编辑助手 v0.8.1
 
-Photoshop 2024（25.0）及以上 UXP 插件。普通生成与选区编辑固定 Seedream 5.5（doubao-seedream-5-5-261028）和 2K；智能超清单独支持 4K / 8K。
+Photoshop 2024（25.2）及以上 UXP 插件。图像生成与编辑固定 Seedream 5.5（doubao-seedream-5-5-261028）和 2K，两种模式均可选透明背景；智能超清单独支持 4K / 8K。可选 RunningHub 高级应用包含 Kandinsky、Z-Image 和 FLUX，与智能超清独立。
 
 ## 安装及升级
 
-双击 PS-Edit-Assistant-0.6.1.ccx，使用 Adobe Creative Cloud 安装。插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
+v0.8.1 提供图像编辑和图像生成的透明背景选项，以及 Kandinsky、Z-Image 去伪存真、FLUX 提质增速高清放大三项可选 RunningHub 高级应用。插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
 
-分发包位于 [`dist/PS-Edit-Assistant-0.6.1.ccx`](dist/PS-Edit-Assistant-0.6.1.ccx)。可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；完整 Windows/macOS 教程见 [INSTALL.md](INSTALL.md)。
+分发包位于 [`dist/PS-Edit-Assistant-0.8.1.ccx`](dist/PS-Edit-Assistant-0.8.1.ccx)，也可从 [v0.8.1 Release](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.1) 下载。可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；完整 Windows/macOS 教程见 [INSTALL.md](INSTALL.md)。
+
+## 可选高级应用
+
+标题旁的小皇冠打开高级应用列表。Kandinsky 放大降噪、Z-Image 去伪存真与 FLUX 提质增速高清放大均可使用画布选区、上传图片或粘贴图片作为单张输入。其 RunningHub API Key 单独保存在 Adobe SecureStorage；不填写仍可正常使用所有标准功能。插件上传图片、提交所选应用任务，查询同一任务 ID，下载最终保存节点的图片到本机临时文件并加入结果历史。选区来源自动作为智能对象贴回；上传或粘贴来源由用户在结果卡片中点击「置入」。结果卡片支持保存、新文档与删除。界面不承诺输出尺寸。
+
+这些应用与火山视觉服务「智能超清」使用不同的 Key、接口和任务状态；高级应用结果卡片不显示「超清」快捷按钮。局部重绘尚未接入，后续可向 `plugin/runninghub.js` 的应用列表添加映射。
+
+如网络中断，点击「继续查询任务」沿用原任务 ID，不重复提交；停止查询不会取消服务端任务。结果 URL 是临时链接，插件会在返回后立刻下载，历史仍只保留在本次 Photoshop 会话内。网络权限新增 RunningHub API 及其图片结果域名；Key 只送往 RunningHub API，不送往结果图片地址。部分旧版 Photoshop 不支持所用 multipart `FormData`，因此本机源码最低版本为 25.2。
+
+粘贴图片现在将 `paste` 事件、Clipboard API 与 Photoshop 临时文档回退统一处理。Ctrl+V 在读取接口报错时仍会尝试 Photoshop 原生粘贴；按钮失败时会显示具体原因。兼容性仍需在目标 Photoshop 版本和图片来源上实机测试。
 
 ## 本次会话的结果历史
 
@@ -59,11 +69,11 @@ Photoshop 2024（25.0）及以上 UXP 插件。普通生成与选区编辑固定
 
 Spectrum 原生控件，跟随 Photoshop 主题；保留 v0.3.1 高侧栏修复，纵向填满宿主，内容溢出时滚动。账号默认收起，结果直接位于编辑区下方。
 
-网络仅允许 ark.cn-beijing.volces.com（方舟生成）和 openapi.cv.volces.com（智能超清）。密钥仅作为对应服务 Authorization 请求头发送；保存采用 Adobe SecureStorage。没有作者服务器或遥测。仅在主动执行生成/编辑/超清时上传提示词、选区或指定图片；导入参考和粘贴阶段只在本机处理。剪贴板权限为只读，仅在粘贴操作时读取。Windows 位图格式使用 Photoshop 临时文档粘贴并导出PNG后关闭，不改动原文档，按用户火山账号计费。
+网络允许 ark.cn-beijing.volces.com（方舟生成）、openapi.cv.volces.com（智能超清）、www.runninghub.cn（高级应用）及 RunningHub 图片结果的云存储域名。密钥仅作为对应服务 Authorization 请求头发送；保存采用 Adobe SecureStorage。没有作者服务器或遥测。仅在主动执行相应任务时上传提示词、选区或指定图片；导入参考和粘贴阶段只在本机处理。剪贴板权限为只读，仅在粘贴操作时读取。Windows 位图格式使用 Photoshop 临时文档粘贴并导出 PNG 后关闭，不改动原文档。各服务按用户自己的账户计费。
 
 ## 开发和分发
 
-plugin/ 为插件根目录，npm test 运行离线测试，npm run check 检查语法。使用 Adobe UXP Developer Tools 选择 plugin/manifest.json 加载或打包。本包通过 Adobe 自带 UDT 打包组件生成，无内置密钥。可分发 CCX；Marketplace 发布须使用发布者身份并完成审核。
+plugin/ 为插件根目录，npm test 运行离线测试，npm run check 检查语法。使用 Adobe UXP Developer Tools 选择 plugin/manifest.json 加载；`python scripts/package-local.py` 从 plugin/ 构建 CCX 并更新 SHA-256 清单。本包无内置密钥。可分发 CCX；Marketplace 发布须使用发布者身份并完成审核。
 
 参考：[火山视觉服务 API Key 接入](https://docs.volcengine.com/docs/aigc-ai-zhongtaigongyongwendang/api-key-usage-guide?lang=zh)、[Adobe 智能对象图层变换](https://developer.adobe.com/photoshop/uxp/2022/ps-reference/classes/layer)、[Adobe Imaging API](https://developer.adobe.com/photoshop/uxp/2022/ps-reference/media/imaging)。智能超清业务参数依据用户提供的接口文档。
 

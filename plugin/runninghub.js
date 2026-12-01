@@ -1,0 +1,92 @@
+"use strict";
+
+// Each advanced app owns its API mapping. Add future apps here without
+// changing the standard Seedream or smart-upscale request paths.
+const APPS = Object.freeze({
+  kandinsky: Object.freeze({
+    id: "kandinsky",
+    name: "Kandinsky 放大降噪",
+    action: "放大降噪",
+    route: "ai-app/2127567272897241089",
+    inputNode: "1",
+    outputNode: "9"
+  }),
+  zimage: Object.freeze({
+    id: "zimage",
+    name: "Z-Image 去伪存真",
+    action: "高清洗图",
+    route: "workflow/2090648367851466753",
+    inputNode: "51",
+    outputNode: "310"
+  }),
+  flux: Object.freeze({
+    id: "flux",
+    name: "FLUX 提质增速高清放大",
+    action: "高清放大",
+    route: "workflow/2068164749141037057",
+    inputNode: "136",
+    outputNode: "101"
+  })
+});
+const API = "https://www.runninghub.cn/openapi/v2";
+const MAX_RESULT_BYTES = 150 * 1024 * 1024;
+
+function key(value) {
+  const result = String(value || "").trim();
+  if (!result || /[^\x21-\x7e]/.test(result)) throw new Error("请在账号设置填写有效的 RunningHub API Key。");
+  return result;
+}
+function app(id) {
+  if (!Object.prototype.hasOwnProperty.call(APPS, id)) throw new Error("未知高级应用。");
+  return APPS[id];
+}
+async function json(response, label) {
+  if (!response.ok) throw new Error(label + "失败（HTTP " + response.status + "）。");
+  const value = await response.json();
+  if (value.code !== undefined && value.code !== 0) throw new Error(label + "失败：" + (value.message || value.msg || value.code));
+  return value;
+}
+async function upload(apiKey, bytes, type) {
+  const mime = type === "png" ? "image/png" : type === "jpeg" ? "image/jpeg" : null;
+  if (!mime) throw new Error("RunningHub 仅接受 PNG 或 JPEG 图片。");
+  const data = new FormData();
+  data.append("file", new Blob([bytes], {type:mime}), "ps-edit-assistant." + (type === "jpeg" ? "jpg" : "png"));
+  const response = await fetch(API + "/media/upload/binary", {method:"POST", headers:{Authorization:"Bearer " + key(apiKey)}, body:data});
+  const result = await json(response, "上传图片");
+  const fileName = result.data && result.data.fileName;
+  if (typeof fileName !== "string" || !fileName || fileName.includes("..") || /^https?:/i.test(fileName)) throw new Error("RunningHub 未返回有效的图片文件名。");
+  return fileName;
+}
+async function submit(apiKey, appId, fileName) {
+  const selected = app(appId);
+  const body = {nodeInfoList:[{nodeId:selected.inputNode,fieldName:"image",fieldValue:fileName}],instanceType:"default",usePersonalQueue:false};
+  const response = await fetch(API + "/run/" + selected.route, {method:"POST", headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const result = await json(response, "提交任务");
+  if (!result.taskId || result.status === "FAILED") throw new Error(result.errorMessage || "RunningHub 未返回任务 ID。");
+  return String(result.taskId);
+}
+function resultURL(value) {
+  let url;
+  try { url = new URL(value); } catch (_) { throw new Error("RunningHub 返回了无效的结果地址。"); }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== "https:" || !(host.endsWith(".myqcloud.com") || host.endsWith(".tos-cn-beijing.volces.com"))) throw new Error("RunningHub 结果地址不在允许的图片服务域名内。");
+  return url.toString();
+}
+async function query(apiKey, taskId, appId) {
+  const selected = app(appId);
+  const response = await fetch(API + "/query", {method:"POST",headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify({taskId})});
+  const result = await json(response, "查询任务");
+  if (result.status === "FAILED") { const error = new Error(result.errorMessage || "RunningHub 任务失败。"); error.terminal = true; throw error; }
+  if (result.status !== "SUCCESS") return null;
+  const item = (result.results || []).find(entry => String(entry.nodeId) === selected.outputNode && /^(png|jpg|jpeg)$/i.test(entry.outputType || ""));
+  if (!item) { const error = new Error("任务完成，但未找到图片结果。"); error.terminal = true; throw error; }
+  const image = await fetch(resultURL(item.url));
+  if (!image.ok) throw new Error("下载放大结果失败（HTTP " + image.status + "）。可继续查询原任务。");
+  const contentLength = Number(image.headers && image.headers.get("content-length"));
+  if (contentLength > MAX_RESULT_BYTES) throw new Error("结果图片超过 150MB，无法载入插件。");
+  const bytes = new Uint8Array(await image.arrayBuffer());
+  if (bytes.length > MAX_RESULT_BYTES) throw new Error("结果图片超过 150MB，无法载入插件。");
+  const type = require("./core.js").imageType(bytes);
+  return {bytes,type};
+}
+module.exports = {APPS, key, app, upload, submit, query, resultURL};
