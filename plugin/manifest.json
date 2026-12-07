@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "ark-canvas-7e942a61",
   "name": "PS\u7f16\u8f91\u52a9\u624b",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "main": "index.html",
   "host": {
     "app": "PS",
@@ -17,12 +17,16 @@
         "https://ark.cn-beijing.volces.com",
         "https://openapi.cv.volces.com",
         "https://www.runninghub.cn",
+        "https://api.github.com",
         "https://*.myqcloud.com",
         "https://*.tos-cn-beijing.volces.com"
       ]
     },
     "localFileSystem": "request",
-    "clipboard": "read"
+    "clipboard": "read",
+    "launchProcess": {
+      "schemes": ["https"]
+    }
   },
   "icons": [
     {

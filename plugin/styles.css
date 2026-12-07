@@ -82,4 +82,7 @@ sp-checkbox{margin:6px 0;}
 @media(prefers-reduced-motion:reduce){button,.referenceCard,.resultCard{transition:none;animation:none;}}
 .resultPreview{display:block;width:100%;height:auto;object-fit:contain;border-radius:3px;}
 #empty{text-align:center;padding:18px 8px;border:1px solid var(--uxp-host-border-color);border-radius:3px;}
-.version{text-align:center;margin:10px 0;opacity:.7;}
+.version{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;margin:10px 0;opacity:.8;}
+.version button{color:inherit;}
+.updatePanel{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:8px;margin-top:8px;border:1px solid var(--uxp-host-border-color);border-radius:3px;line-height:18px;}
+.updatePanel span{flex:1 1 140px;min-width:0;}

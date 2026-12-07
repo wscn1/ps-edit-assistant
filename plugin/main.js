@@ -1,5 +1,5 @@
 "use strict";
-const { storage, entrypoints } = require("uxp");
+const { storage, entrypoints, shell } = require("uxp");
 const ps = require("photoshop");
 const core = require("./core.js");
 const { fixedInput } = require("./config.js");
@@ -11,6 +11,8 @@ const imageFiles = require("./image-files.js");
 const clipboard = require("./clipboard.js");
 const runninghub = require("./runninghub.js");
 const polling = require("./polling.js");
+const updates = require("./updates.js");
+const pluginVersion = require("./manifest.json").version;
 const history = [];
 let upscaleReference = null;
 let referenceButtons = [];
@@ -34,6 +36,32 @@ let runninghubTask = null;
 let pollControl = null;
 const advancedButtons = [];
 let imagePasteEventAt = 0;
+let availableRelease = null;
+async function checkUpdate() {
+  if (busy) return;
+  const button = $("checkUpdate");
+  button.disabled = true;
+  button.textContent = "检查中…";
+  try {
+    const release = await updates.checkLatest(pluginVersion);
+    availableRelease = release.available ? release : null;
+    $("updatePanel").style.display = release.available ? "flex" : "none";
+    if (release.available) $("updateMessage").textContent = "发现新版 " + release.version;
+    else status("当前版本不低于最新公开版（" + release.version + "）。");
+  } catch (error) {
+    status(error && error.message ? error.message : "检查更新失败，请稍后重试。", true);
+  } finally {
+    button.disabled = busy;
+    button.textContent = "检查更新";
+  }
+}
+async function openRelease() {
+  if (!availableRelease) return;
+  try {
+    const result = await shell.openExternal(availableRelease.url, "在浏览器中打开 PS编辑助手的 GitHub 发布页，以下载并安装新版插件。");
+    if (result) throw new Error(result);
+  } catch (error) { status(error && error.message ? error.message : "无法打开发布页。", true); }
+}
 function drawAdvancedCrown() {
   const canvas = $("advancedCrown");
   try {
@@ -96,7 +124,7 @@ function setMode(next, force = false) {
 }
 function setBusy(value) {
   busy = value;
-  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun"].forEach(id => { $(id).disabled = value; });
+  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun", "checkUpdate"].forEach(id => { $(id).disabled = value; });
   referenceButtons.forEach(button => { button.disabled = value; });
   advancedButtons.forEach(button => { button.disabled = value; });
   historyButtons.forEach(button => { button.disabled = value; });
@@ -553,6 +581,8 @@ async function init() {
     drawAdvancedCrown();
     toggleAccount(!$("apiKey").value);
     $("toggleAccount").addEventListener("click", () => toggleAccount(!accountOpen));
+    $("checkUpdate").addEventListener("click", checkUpdate);
+    $("openRelease").addEventListener("click", openRelease);
     $("advancedToggle").addEventListener("click", () => toggleAdvanced(!advancedOpen));
     $("advancedToggle").addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleAdvanced(!advancedOpen); } });
     $("advancedBack").addEventListener("click", () => toggleAdvanced(false));

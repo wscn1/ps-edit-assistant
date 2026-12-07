@@ -1,10 +1,12 @@
 # PS编辑助手
 
-当前工作分支为尚未公开发布的 v0.8.3 本地测试版；最新公开版仍为 [v0.8.2](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2)。本地测试包见 [`dist/PS-Edit-Assistant-0.8.3.ccx`](dist/PS-Edit-Assistant-0.8.3.ccx)，验证记录见 [VALIDATION.md](VALIDATION.md)。
+当前工作分支为尚未公开发布的 v0.8.4 本地测试版；最新公开版仍为 [v0.8.2](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2)。本地测试包见 [`dist/PS-Edit-Assistant-0.8.4.ccx`](dist/PS-Edit-Assistant-0.8.4.ccx)，验证记录见 [VALIDATION.md](VALIDATION.md)。
 
 Photoshop 2024（25.2）及以上 UXP 插件。图像生成与编辑固定 Seedream 5.5（doubao-seedream-5-5-261028）和 2K，两种模式均可选透明背景；智能超清单独支持 4K / 8K。可选 RunningHub 高级应用包含 Kandinsky、Z-Image 和 FLUX，与智能超清独立。
 
 ## 安装及升级
+
+面板底部的「检查更新」按需查询本项目 GitHub 的最新正式 Release。发现更高版本时可打开对应发布页，下载新版 CCX 或参考 [安装说明](INSTALL.md) 使用终端脚本更新。Adobe 会在打开浏览器前要求用户同意。插件不会在 Photoshop 内静默执行安装器或关闭文档；更新后请保存文档并手动重启 Photoshop。尚未公开的本地测试版不会作为 GitHub 更新提供。
 
 v0.8.2 将智能超清的参考图选择收进单行卡片，点击缩略图或图名即可切换；高级入口改为透明容器内绘制的皇冠。插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
 

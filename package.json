@@ -1,10 +1,10 @@
 {
   "name": "ark-canvas-photoshop",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "private": true,
   "description": "Photoshop UXP plugin for Volcengine Ark image generation",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "check": "node --check plugin/clipboard.js && node --check plugin/config.js && node --check plugin/core.js && node --check plugin/edit-core.js && node --check plugin/image-files.js && node --check plugin/main.js && node --check plugin/polling.js && node --check plugin/runninghub.js && node --check plugin/selection-edit.js && node --check plugin/upscale.js"
+    "check": "node --check plugin/clipboard.js && node --check plugin/config.js && node --check plugin/core.js && node --check plugin/edit-core.js && node --check plugin/image-files.js && node --check plugin/main.js && node --check plugin/polling.js && node --check plugin/runninghub.js && node --check plugin/selection-edit.js && node --check plugin/updates.js && node --check plugin/upscale.js"
   }
 }
