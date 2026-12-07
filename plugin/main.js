@@ -37,22 +37,34 @@ let pollControl = null;
 const advancedButtons = [];
 let imagePasteEventAt = 0;
 let availableRelease = null;
+let updateChecking = false;
+let versionClicks = 0;
+let firstVersionClick = 0;
+function versionActivated() {
+  if (busy || updateChecking) return;
+  const now = Date.now();
+  if (now - firstVersionClick > 3000) { versionClicks = 0; firstVersionClick = now; }
+  versionClicks++;
+  if (versionClicks < 5) return;
+  versionClicks = 0;
+  checkUpdate();
+}
 async function checkUpdate() {
-  if (busy) return;
-  const button = $("checkUpdate");
-  button.disabled = true;
-  button.textContent = "检查中…";
+  if (busy || updateChecking) return;
+  updateChecking = true;
+  availableRelease = null;
+  $("updatePanel").style.display = "none";
+  status("正在检查更新…");
   try {
     const release = await updates.checkLatest(pluginVersion);
     availableRelease = release.available ? release : null;
     $("updatePanel").style.display = release.available ? "flex" : "none";
-    if (release.available) $("updateMessage").textContent = "发现新版 " + release.version;
+    if (release.available) { $("updateMessage").textContent = "发现新版 " + release.version; status("准备就绪"); }
     else status("当前版本不低于最新公开版（" + release.version + "）。");
   } catch (error) {
     status(error && error.message ? error.message : "检查更新失败，请稍后重试。", true);
   } finally {
-    button.disabled = busy;
-    button.textContent = "检查更新";
+    updateChecking = false;
   }
 }
 async function openRelease() {
@@ -124,7 +136,7 @@ function setMode(next, force = false) {
 }
 function setBusy(value) {
   busy = value;
-  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun", "checkUpdate"].forEach(id => { $(id).disabled = value; });
+  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun"].forEach(id => { $(id).disabled = value; });
   referenceButtons.forEach(button => { button.disabled = value; });
   advancedButtons.forEach(button => { button.disabled = value; });
   historyButtons.forEach(button => { button.disabled = value; });
@@ -581,7 +593,8 @@ async function init() {
     drawAdvancedCrown();
     toggleAccount(!$("apiKey").value);
     $("toggleAccount").addEventListener("click", () => toggleAccount(!accountOpen));
-    $("checkUpdate").addEventListener("click", checkUpdate);
+    $("versionTrigger").addEventListener("click", versionActivated);
+    $("versionTrigger").addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); versionActivated(); } });
     $("openRelease").addEventListener("click", openRelease);
     $("advancedToggle").addEventListener("click", () => toggleAdvanced(!advancedOpen));
     $("advancedToggle").addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleAdvanced(!advancedOpen); } });

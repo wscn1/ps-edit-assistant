@@ -1,8 +1,8 @@
 ## v0.8.4 本地测试候选（尚未发布）
 
-面板底部加入手动「检查更新」按钮：读取本项目 GitHub 最新正式 Release，按数字比较版本，仅有新版时显示对应发布页入口。打开浏览器由 Adobe UXP 显示用户同意对话框；插件不会在 Photoshop 内执行安装器。清单只新增 `api.github.com` 网络域名及 `https` 外部打开权限。正式安装仍使用 CCX 或现有 UPIA/目录脚本，安装后需手动重启 Photoshop。
+面板底部版本号成为隐藏的更新入口：在 3 秒内连续点击 5 次才读取本项目 GitHub 最新正式 Release，按数字比较版本，仅有新版时显示对应发布页入口。版本号支持键盘聚焦和 Enter/空格操作。打开浏览器由 Adobe UXP 显示用户同意对话框；插件不会在 Photoshop 内执行安装器。清单只新增 `api.github.com` 网络域名及 `https` 外部打开权限。正式安装仍使用 CCX 或现有 UPIA/目录脚本，安装后需手动重启 Photoshop。
 
-`npm run check` 与 `npm test` 通过（64 项）；本地 CCX 经 SHA-256 与 ZIP 内容核对，SHA-256 为 `19e26dcbd3ed587ca8b826d2cf106b9809dc0a71a435e1bb51fe6c5eef8b2db8`。Adobe UPIA 返回 `Installation Successful ... for all users`，退出码 0。尚未重启 Photoshop 验证面板内 GitHub 网络检查与浏览器打开，也未发布到 GitHub。当前公开版仍为 v0.8.2，本地 v0.8.4 检查时应显示「当前版本不低于最新公开版」。
+`npm run check` 与 `npm test` 通过（65 项）；本地 CCX 经 SHA-256 与 ZIP 内容核对，SHA-256 为 `9ce9298969d25ba10af5fceeb3169f36be6b63ea33a9662f1f2391896f1383ce`。Adobe UPIA 返回 `Installation Successful ... for all users`，退出码 0。尚未重启 Photoshop 验证面板内 GitHub 网络检查与浏览器打开，也未发布到 GitHub。当前公开版仍为 v0.8.2，本地 v0.8.4 检查时应显示「当前版本不低于最新公开版」。
 
 ---
 
