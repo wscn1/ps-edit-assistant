@@ -1,3 +1,11 @@
+## v0.8.5 本地测试候选（尚未发布）
+
+用户在已安装的 0.8.4 面板中仍看到更新按钮。核对 `C:\Program Files\Common Files\Adobe\UXP\Plugins\External\ark-canvas-7e942a61_0.8.4\index.html`，确认 UPIA 同版本再次安装没有替换原文件。改为递增版本 0.8.5 后，UPIA `/list all` 显示 Photoshop 2026 当前启用 `PS编辑助手 0.8.5`；0.8.5 安装目录的 HTML 含 `versionTrigger` 且不含 `checkUpdate`。仍需保存 Photoshop 文档并重启，才能让运行中的面板加载新版代码。
+
+`npm run check` 与 `npm test` 通过（65 项）；CCX SHA-256 为 `a00eea3fa77e0e34c68127a4d8e274bccc57976aa02d54d93e6385b87cfdcb98`。当前未发布到 GitHub。
+
+---
+
 ## v0.8.4 本地测试候选（尚未发布）
 
 面板底部版本号成为隐藏的更新入口：在 3 秒内连续点击 5 次才读取本项目 GitHub 最新正式 Release，按数字比较版本，仅有新版时显示对应发布页入口。版本号支持键盘聚焦和 Enter/空格操作。打开浏览器由 Adobe UXP 显示用户同意对话框；插件不会在 Photoshop 内执行安装器。清单只新增 `api.github.com` 网络域名及 `https` 外部打开权限。正式安装仍使用 CCX 或现有 UPIA/目录脚本，安装后需手动重启 Photoshop。

@@ -1,6 +1,6 @@
 # 安装 PS编辑助手
 
-最新公开分发包为 `dist/PS-Edit-Assistant-0.8.2.ccx`；当前工作分支的 `dist/PS-Edit-Assistant-0.8.4.ccx` 是尚未公开发布的本地测试包。两者均支持 Photoshop 25.2 及以上。
+最新公开分发包为 `dist/PS-Edit-Assistant-0.8.2.ccx`；当前工作分支的 `dist/PS-Edit-Assistant-0.8.5.ccx` 是尚未公开发布的本地测试包。两者均支持 Photoshop 25.2 及以上。
 
 Windows 和 macOS 使用同一个 CCX；两平台的基础安装步骤相同。macOS 的插件功能尚未实机验收。
 
@@ -61,4 +61,4 @@ sh scripts/install-macos-manual.sh --install
 
 ## 验证与更新
 
-安装后在面板底部确认版本。在 3 秒内连续点击版本号 5 次可查询 GitHub 最新正式版；若发现更新，点击「查看更新与安装」可打开对应 Release 下载新版。若使用终端脚本，先 `git pull` 更新仓库，再运行上面的校验和安装命令。相同插件 ID 的新版安装在原插件位置；保存文档并手动重启 Photoshop 后生效。出现安装错误时在 Creative Cloud 提示中打开“详细信息”查看日志；请勿把 API Key 发给维护者。
+安装后在面板底部确认版本。在 3 秒内连续点击版本号 5 次可查询 GitHub 最新正式版；若发现更新，点击「查看更新与安装」可打开对应 Release 下载新版。若使用终端脚本，先 `git pull` 更新仓库，再运行上面的校验和安装命令。更新包应递增清单版本号；UPIA 对同版本包再次安装可能保留旧文件。相同插件 ID 的新版会成为当前版本，保存文档并手动重启 Photoshop 后生效。出现安装错误时在 Creative Cloud 提示中打开“详细信息”查看日志；请勿把 API Key 发给维护者。
