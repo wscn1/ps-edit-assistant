@@ -1,3 +1,11 @@
+## v0.8.3 本地测试候选（尚未发布）
+
+本版加入 JPG/JPEG 直接导入，以及 WebP、BMP、GIF、TIFF、HEIC/HEIF 经 Photoshop 转为 PNG 后导入。透明结果按完整源画布等比置入选区；大选区蒙版分块生成，保留原来的过渡曲线。智能超清和 RunningHub 任务可暂停查询并继续使用原任务 ID；清空单个密钥后保存会删除对应安全存储项。多文件上传先验证整批，失败时不留下部分参考图；插件初始化时清理上次会话遗留的结果临时文件。
+
+`npm run check` 通过，`npm test` 61 项通过。CCX ZIP 与清单版本校验通过，SHA-256 为 `6c6580bfd8f5b523b8e0d28d2e5415d908f4ea286d920b578cf1d4338b47ccde`。Windows Adobe UPIA 返回 `Installation Successful ... for all users`，退出码 0，未关闭正在运行的 Photoshop。仍需在 Photoshop 重启后重点实测透明 PNG 贴回、不同图片格式、超大选区与暂停后继续查询。未发起付费 API 请求。
+
+---
+
 ## macOS 目录安装脚本验证
 
 `scripts/install-macos-manual.sh` 会核验当前 CCX 的 SHA-256 与 ZIP 完整性，优先识别本插件已有目录，再查找用户或系统 UXP `Plugins` 下唯一的 `External` 目录；多候选及无候选会停止。更新旧版前检查其清单 ID，并将旧版移到 `External` 同级的隐藏备份目录。已在模拟的 Mac 目录结构中验证首次安装、更新备份、无候选停止及多候选停止。尚未在 macOS 与 Photoshop 实机验证。

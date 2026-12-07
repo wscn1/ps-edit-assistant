@@ -9,15 +9,20 @@ function geometry(bounds, docWidth, docHeight, percent) {
   return { bounds: b, width, height, percent };
 }
 function mask(width, height, percent) {
+  return maskRows(width, height, percent, 0, height);
+}
+function maskRows(width, height, percent, startY, rows) {
   geometry({ left: 0, top: 0, right: width, bottom: height }, width, height, percent);
-  const output = new Uint8Array(width * height);
+  if (!Number.isInteger(startY) || !Number.isInteger(rows) || startY < 0 || rows < 1 || startY + rows > height) throw new Error("蒙版分块范围无效。");
+  const output = new Uint8Array(width * rows);
   if (percent === 0) { output.fill(255); return output; }
   const ramp = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
-  for (let y = 0; y < height; y++) {
+  for (let row = 0; row < rows; row++) {
+    const y = startY + row;
     const vertical = ramp(Math.min(y, height - 1 - y) / (height * percent / 100));
     for (let x = 0; x < width; x++) {
       const horizontal = ramp(Math.min(x, width - 1 - x) / (width * percent / 100));
-      output[y * width + x] = Math.round(255 * horizontal * vertical);
+      output[row * width + x] = Math.round(255 * horizontal * vertical);
     }
   }
   return output;
@@ -37,4 +42,21 @@ function verifyTarget(doc, snapshot) {
   if (!doc || doc.id !== snapshot.documentID) throw new Error("原文档已关闭，结果已保留，可另存图片。");
   if (doc.width !== snapshot.documentWidth || doc.height !== snapshot.documentHeight || doc.activeHistoryState.id !== snapshot.historyID) throw new Error("原文档在生成期间发生变化，已停止自动贴回以防错位；结果仍可保存或手动置入。");
 }
-module.exports = { geometry, mask, request, verifyTarget };
+function placement(source, content, placed, frame) {
+  const contentWidth = content.right - content.left;
+  const contentHeight = content.bottom - content.top;
+  const placedWidth = placed.right - placed.left;
+  const placedHeight = placed.bottom - placed.top;
+  if (![source.width,source.height,contentWidth,contentHeight,placedWidth,placedHeight].every(v=>Number.isFinite(v)&&v>0)) throw new Error("生成图像的画布或可见内容边界无效。");
+  const desired = Math.max(frame.width/source.width,frame.height/source.height);
+  const currentX = placedWidth/contentWidth;
+  const currentY = placedHeight/contentHeight;
+  if (Math.abs(currentX/currentY-1)>0.03) throw new Error("置入图像的缩放比例异常，已停止贴回以免拉伸。");
+  return {
+    scaleX:desired/currentX*100,
+    scaleY:desired/currentY*100,
+    left:frame.bounds.left+(frame.width-source.width*desired)/2+content.left*desired,
+    top:frame.bounds.top+(frame.height-source.height*desired)/2+content.top*desired
+  };
+}
+module.exports = { geometry, mask, maskRows, request, verifyTarget, placement };

@@ -57,21 +57,22 @@ function hostFixture(failMask=false) {
   const calls=[];
   const data={dispose(){calls.push("dispose");}};
   const layer={id:7,kind:"smart",boundsNoEffects:{left:10,top:20,right:2010,bottom:1620},async scale(w,h){calls.push(["scale",w,h]);this.boundsNoEffects={left:10,top:20,right:110,bottom:100};},async translate(x,y){calls.push(["translate",x,y]);}};
-  const doc={id:1,width:400,height:300,activeHistoryState:{id:4},selection:{bounds:{left:30,top:40},async deselect(){calls.push("deselect");}},layers:[layer],activeLayers:[layer]};
-  const ctx={hostControl:{async suspendHistory(){calls.push("suspend");return 5;},async resumeHistory(id,commit){calls.push(["resume",id,commit]);}}};
-  const ps={app:{documents:[doc],activeDocument:doc},core:{async executeAsModal(fn){await fn(ctx);}},constants:{LayerKind:{SMARTOBJECT:"smart"},AnchorPosition:{TOPLEFT:"topLeft"}},action:{async batchPlay(items){calls.push(["place",items[0]]);return [{}];}},imaging:{
+  const doc={id:1,width:400,height:300,activeHistoryState:{id:4},selection:{bounds:{left:30,top:40},async deselect(){calls.push("deselect");},async selectRectangle(bounds,mode,feather){calls.push(["nativeSelection",bounds,mode,feather]);}},layers:[layer],activeLayers:[layer]};
+  const source={id:2,width:2000,height:1600,layers:[{boundsNoEffects:{left:0,top:0,right:2000,bottom:1600}}],closeWithoutSaving(){calls.push("sourceClose");}};
+  const ctx={hostControl:{async registerAutoCloseDocument(){},async suspendHistory(){calls.push("suspend");return 5;},async resumeHistory(id,commit){calls.push(["resume",id,commit]);}}};
+  const ps={app:{documents:[doc],activeDocument:doc,async open(){return source;}},core:{async executeAsModal(fn){await fn(ctx);}},constants:{LayerKind:{SMARTOBJECT:"smart"},AnchorPosition:{TOPLEFT:"topLeft"},SelectionType:{REPLACE:"replace"}},action:{async batchPlay(items){calls.push([items[0]._obj,items[0]]);return [{}];}},imaging:{
     async getSelection(){return {imageData:data,sourceBounds:{left:30,top:40}};},
     async putSelection(o){calls.push(["selection",o.targetBounds]);},
-    async createImageDataFromBuffer(bytes,o){assert.equal(bytes.length,8000);assert.equal(o.components,1);return data;},
+    async createImageDataFromBuffer(bytes,o){calls.push(["maskBytes",bytes.length]);assert.equal(o.components,1);return data;},
     async putLayerMask(o){calls.push(["mask",o.targetBounds]);if(failMask)throw new Error("mask failure");}
   }};
   const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{localFileSystem:{createSessionToken(){return "original-file";}}}};if(name==="./edit-core.js")return logic;throw new Error(name);}};
   vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
-  return {edit:sandbox.module.exports,calls,snapshot:{documentID:1,documentWidth:400,documentHeight:300,historyID:4,width:100,height:80,percent:20,bounds:{left:30,top:40}}};
+  return {edit:sandbox.module.exports,calls,doc,snapshot:{documentID:1,documentWidth:400,documentHeight:300,historyID:4,width:100,height:80,percent:20,bounds:{left:30,top:40}}};
 }
 test("embeds original smart object, transforms to crop and restores selection in one history step",async()=>{
   const f=hostFixture();await f.edit.paste({},f.snapshot);
-  const placement=f.calls.find(x=>x[0]==="place")[1];assert.equal(placement.null._path,"original-file");assert.equal(placement.linked,false);
+  const placement=f.calls.find(x=>x[0]==="placeEvent")[1];assert.equal(placement.null._path,"original-file");assert.equal(placement.linked,false);
   assert.deepEqual(f.calls.find(x=>x[0]==="scale"),["scale",5,5]);
   assert.deepEqual(f.calls.find(x=>x[0]==="translate"),["translate",20,20]);
   const mask=f.calls.find(x=>x[0]==="mask");assert.equal(mask[1].left,30);assert.equal(mask[1].top,40);
@@ -82,6 +83,33 @@ test("mask failure rolls back smart object instead of leaving an unmasked overla
   const f=hostFixture(true);await assert.rejects(f.edit.paste({},f.snapshot),/mask failure/);
   assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===false));
   assert.ok(f.calls.includes("dispose"));
+});
+test("transparent source uses its full canvas frame instead of stretching visible pixels",()=>{
+  const fit=logic.placement({width:2000,height:1000},{left:500,top:100,right:1500,bottom:900},{left:10,top:20,right:1010,bottom:820},{bounds:{left:300,top:400},width:1000,height:500});
+  assert.equal(fit.scaleX,50);assert.equal(fit.scaleY,50);
+  assert.equal(fit.left,550);assert.equal(fit.top,450);
+  const wide=logic.placement({width:2000,height:1000},{left:0,top:0,right:2000,bottom:1000},{left:0,top:0,right:2000,bottom:1000},{bounds:{left:0,top:0},width:1000,height:1000});
+  assert.equal(wide.scaleX,100);assert.equal(wide.scaleY,100);assert.equal(wide.left,-500);
+});
+test("large selection writes the exact transition in bounded mask tiles",async()=>{
+  const f=hostFixture();f.snapshot.width=5000;f.snapshot.height=4000;f.snapshot.percent=25;
+  await f.edit.paste({},f.snapshot);
+  assert.ok(f.calls.some(x=>Array.isArray(x)&&x[0]==="make"&&x[1].using._value==="hideAll"));
+  const tiles=f.calls.filter(x=>Array.isArray(x)&&x[0]==="maskBytes");
+  assert.equal(tiles.length,10);assert.ok(tiles.every(x=>x[1]<=2000000));
+  assert.equal(f.calls.filter(x=>Array.isArray(x)&&x[0]==="mask").length,10);
+});
+test("solid rectangular selection is restored without copying a full-size selection buffer",async()=>{
+  const f=hostFixture();f.doc.selection.solid=true;
+  f.doc.selection.bounds={left:30,top:40,right:130,bottom:120};
+  await f.edit.paste({},f.snapshot);
+  assert.ok(f.calls.some(x=>Array.isArray(x)&&x[0]==="nativeSelection"&&x[2]==="replace"));
+  assert.ok(!f.calls.some(x=>Array.isArray(x)&&x[0]==="selection"));
+});
+test("mask tile rows exactly match the full smooth transition",()=>{
+ const full=logic.mask(120,80,35);
+ const rows=new Uint8Array([...logic.maskRows(120,80,35,0,31),...logic.maskRows(120,80,35,31,49)]);
+ assert.deepEqual(rows,full);
 });
 test("all 15 mask stops are finite and symmetric; zero is fully opaque and 70 overlaps",()=>{
  for(let p=0;p<=70;p+=5){const m=logic.mask(100,80,p);assert.equal(m.length,8000);assert.equal(m[2001],m[2098]);if(p===0)assert.ok(m.every(v=>v===255));else assert.equal(m[0],0);}

@@ -1,4 +1,6 @@
-# PS编辑助手 v0.8.2
+# PS编辑助手
+
+当前工作分支为尚未公开发布的 v0.8.3 本地测试版；最新公开版仍为 [v0.8.2](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2)。本地测试包见 [`dist/PS-Edit-Assistant-0.8.3.ccx`](dist/PS-Edit-Assistant-0.8.3.ccx)，验证记录见 [VALIDATION.md](VALIDATION.md)。
 
 Photoshop 2024（25.2）及以上 UXP 插件。图像生成与编辑固定 Seedream 5.5（doubao-seedream-5-5-261028）和 2K，两种模式均可选透明背景；智能超清单独支持 4K / 8K。可选 RunningHub 高级应用包含 Kandinsky、Z-Image 和 FLUX，与智能超清独立。
 

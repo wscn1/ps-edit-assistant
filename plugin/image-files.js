@@ -1,5 +1,43 @@
 "use strict";
 const ps = require("photoshop");
+const INPUT_EXTENSIONS = Object.freeze(["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "heic", "heif"]);
+const MAX_INPUT_BYTES = 30 * 1024 * 1024;
+function extension(name) { return String(name || "").split(".").pop().toLowerCase(); }
+async function readInput(file) {
+  const {storage} = require("uxp");
+  const ext = extension(file && file.name);
+  if (!INPUT_EXTENSIONS.includes(ext)) throw new Error("请选择 PNG、JPG、WebP、BMP、GIF、TIFF 或 HEIC 图片。");
+  if (["png", "jpg", "jpeg"].includes(ext)) {
+    const metadata = await file.getMetadata();
+    if (metadata.size > MAX_INPUT_BYTES) throw new Error(file.name + " 超过 30MB。");
+    const bytes = new Uint8Array(await file.read({format:storage.formats.binary}));
+    require("./core.js").imageType(bytes);
+    return bytes;
+  }
+  let output;
+  await ps.core.executeAsModal(async context => {
+    const previous = ps.app.documents.length ? ps.app.activeDocument : null;
+    let doc, converted;
+    try {
+      doc = await ps.app.open(file);
+      await context.hostControl.registerAutoCloseDocument(doc.id);
+      if (doc.width > 6000 || doc.height > 6000 || doc.width * doc.height > 36000000) throw new Error("图片超过 6000 × 6000 或 3600 万像素，请先缩小后上传。");
+      if (doc.mode !== ps.constants.DocumentMode.RGB) await doc.changeMode(ps.constants.ChangeMode.RGB);
+      const folder = await storage.localFileSystem.getTemporaryFolder();
+      converted = await folder.createFile("import-" + Date.now() + ".png", {overwrite:true});
+      await doc.saveAs.png(converted, {}, true);
+      const metadata = await converted.getMetadata();
+      if (metadata.size > MAX_INPUT_BYTES) throw new Error("转换后的 PNG 超过 30MB，请先缩小图片。");
+      output = new Uint8Array(await converted.read({format:storage.formats.binary}));
+      require("./core.js").imageType(output);
+    } finally {
+      if (converted) { try { await converted.delete(); } catch (_) {} }
+      if (doc) doc.closeWithoutSaving();
+      if (previous && Array.from(ps.app.documents).some(d => d.id === previous.id)) ps.app.activeDocument = previous;
+    }
+  }, {commandName:"准备 PS编辑助手参考图"});
+  return output;
+}
 // Read a bounded JPEG from a temporary document; never resize the stored original.
 async function jpeg(file, maxEdge, maxBytes, checkRatio) {
   let output;
@@ -59,4 +97,4 @@ async function pasteClipboard() {
   },{commandName:"读取剪贴板参考图"});
   return file;
 }
-module.exports={jpeg,pasteClipboard};
+module.exports={INPUT_EXTENSIONS,readInput,jpeg,pasteClipboard};

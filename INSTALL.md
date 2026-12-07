@@ -1,6 +1,6 @@
 # 安装 PS编辑助手
 
-当前分发包为 `dist/PS-Edit-Assistant-0.8.2.ccx`，支持 Photoshop 25.2 及以上。
+最新公开分发包为 `dist/PS-Edit-Assistant-0.8.2.ccx`；当前工作分支的 `dist/PS-Edit-Assistant-0.8.3.ccx` 是尚未公开发布的本地测试包。两者均支持 Photoshop 25.2 及以上。
 
 Windows 和 macOS 使用同一个 CCX；两平台的基础安装步骤相同。macOS 的插件功能尚未实机验收。
 

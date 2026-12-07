@@ -10,6 +10,7 @@ const upscale = require("./upscale.js");
 const imageFiles = require("./image-files.js");
 const clipboard = require("./clipboard.js");
 const runninghub = require("./runninghub.js");
+const polling = require("./polling.js");
 const history = [];
 let upscaleReference = null;
 let referenceButtons = [];
@@ -30,6 +31,7 @@ let advancedOpen = false;
 let advancedApp = null;
 let advancedSource = null;
 let runninghubTask = null;
+let pollControl = null;
 const advancedButtons = [];
 let imagePasteEventAt = 0;
 function drawAdvancedCrown() {
@@ -99,15 +101,22 @@ function setBusy(value) {
   advancedButtons.forEach(button => { button.disabled = value; });
   historyButtons.forEach(button => { button.disabled = value; });
   $("discardUpscale").style.display = upscaleTask ? "block" : "none";
-  $("discardUpscale").disabled = value || !upscaleTask;
+  $("discardUpscale").disabled = !upscaleTask || (value && (!pollControl || pollControl.kind !== "upscale"));
+  $("discardUpscale").textContent = value && pollControl && pollControl.kind === "upscale" ? "暂停查询（保留任务）" : "放弃任务记录";
   $("resumeUpscale").disabled = value || !upscaleTask;
   $("resumeUpscale").style.display = upscaleTask ? "block" : "none";
   $("advancedResume").style.display = runninghubTask ? "block" : "none";
   $("advancedDiscard").style.display = runninghubTask ? "block" : "none";
   $("advancedResume").disabled = value || !runninghubTask;
-  $("advancedDiscard").disabled = value || !runninghubTask;
+  $("advancedDiscard").disabled = !runninghubTask || (value && (!pollControl || pollControl.kind !== "runninghub"));
+  $("advancedDiscard").textContent = value && pollControl && pollControl.kind === "runninghub" ? "暂停查询（保留任务）" : "放弃任务记录";
   $("advancedRun").textContent = value ? "正在处理…" : "开始" + (advancedApp ? advancedApp.action : "处理");
   $("run").textContent = value ? "正在处理…" : mode === "edit" ? (references.some(r=>r.snapshot) ? "编辑并贴回选区" : "开始图像编辑") : mode === "upscale" ? "开始智能超清" : "生成图片";
+}
+function pausePoll(kind) {
+  if (!polling.pause(pollControl,kind)) return false;
+  status("已暂停查询，任务 ID 已保留，可稍后继续查询。服务端可能仍在处理。");
+  return true;
 }
 async function guarded(action) {
   if (busy) return;
@@ -184,14 +193,23 @@ async function useSelection() {
   status("已添加选区参考。");
 }
 async function pickReferences() {
-  const selected=await fs.getFileForOpening({types:["png","jpg","jpeg"],allowMultiple:true});
+  const selected=await fs.getFileForOpening({types:imageFiles.INPUT_EXTENSIONS,allowMultiple:true});
   if(!selected)return;
   const files=Array.isArray(selected)?selected:[selected];
   if(files.length+references.length>10)throw new Error("最多 10 张参考图（含选区）。");
-  for(const file of files){
-    const metadata=await file.getMetadata();
-    if(metadata.size>30*1024*1024)throw new Error(file.name+" 超过30MB。");
-    await addReferenceBytes(new Uint8Array(await file.read({format:storage.formats.binary})),file.name);
+  const prepared=[];
+  let total=references.reduce((sum,ref)=>sum+ref.length,0);
+  for(const file of files) {
+    const bytes=await imageFiles.readInput(file);
+    total+=bytes.length;
+    if(total>60*1024*1024)throw new Error("参考图总计不能超过 60MB。");
+    prepared.push({name:file.name,bytes});
+  }
+  const original=references.slice();
+  try { for(const item of prepared)await addReferenceBytes(item.bytes,item.name); }
+  catch(error) {
+    for(const ref of references)if(!original.includes(ref))try{await ref.file.delete();}catch(_){}
+    references=original;referenceState();throw error;
   }
 }
 async function pasteReference(quiet=false, eventData=null) {
@@ -215,7 +233,12 @@ async function clipboardBytes(eventData=null, quiet=false) {
   if (quiet && clipboard.hasText(content || eventData) && !imageAdvertised) return null;
   let file;
   try { file=await imageFiles.pasteClipboard(); }
-  catch (error) { if (!quiet) throw new Error(error.message + (readError ? " 剪贴板接口：" + readError.message : "")); return null; }
+  catch (error) {
+    if (quiet && !readError && !imageAdvertised) return null;
+    const detail = error && error.message ? error.message : "Photoshop 未能读取图像";
+    const apiDetail = readError && readError.message ? "；剪贴板接口：" + readError.message : "";
+    throw new Error(detail + apiDetail);
+  }
   try { return new Uint8Array(await file.read({format:storage.formats.binary})); }
   finally {try{await file.delete();}catch(_){}}
 }
@@ -244,6 +267,15 @@ async function writeTemp(bytes, type) {
   try { await file.write(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), {format:storage.formats.binary}); }
   catch (error) { try { await file.delete(); } catch (_) {} throw error; }
   return file;
+}
+async function cleanupStaleResults() {
+  const folder = await fs.getTemporaryFolder();
+  if (!folder.getEntries) return;
+  for (const entry of await folder.getEntries()) {
+    if (entry.isFile && /^ps-edit-\d+-\d+\.(png|jpeg)$/.test(entry.name)) {
+      try { await entry.delete(); } catch (_) {}
+    }
+  }
 }
 function button(parent, text, action) {
   const node = document.createElement("button");
@@ -338,42 +370,46 @@ async function startUpscale(entry) {
   if (upscaleTask) throw new Error("已有超清任务待完成，请点击继续查询超清任务。");
   const key = cvKey();
   const options = {resolution, detail:Number($("detail").value)};
-  let source = entry && entry.file, snapshot, temporary = false;
-  try {
-    if (!entry) {
-      if (!upscaleReference) throw new Error("请先使用选区参考、上传图片或粘贴图片，并选择超清对象。");
-      source = upscaleReference.file;
-      snapshot = validSnapshot(upscaleReference);
-    }
-    status("正在准备超清输入…");
-    const image = await imageFiles.jpeg(source,4096,4700000,true);
-    const payload = upscale.body(image,options.resolution,options.detail);
-    status("正在提交智能超清…");
-    const startedAt = Date.now();
-    const id = await upscale.submit(key,payload);
-    upscaleTask = {id, snapshot, startedAt, label:"智能超清 · " + options.resolution.toUpperCase()};
-  } finally { if (temporary && source) { try { await source.delete(); } catch (_) {} } }
+  let source = entry && entry.file, snapshot;
+  if (!entry) {
+    if (!upscaleReference) throw new Error("请先使用选区参考、上传图片或粘贴图片，并选择超清对象。");
+    source = upscaleReference.file;
+    snapshot = validSnapshot(upscaleReference);
+  }
+  status("正在准备超清输入…");
+  const image = await imageFiles.jpeg(source,4096,4700000,true);
+  const payload = upscale.body(image,options.resolution,options.detail);
+  status("正在提交智能超清…");
+  const startedAt = Date.now();
+  const id = await upscale.submit(key,payload);
+  upscaleTask = {id, snapshot, startedAt, label:"智能超清 · " + options.resolution.toUpperCase()};
   await resumeUpscale();
 }
 async function resumeUpscale() {
   if (!upscaleTask) return;
   const key = cvKey(), task = upscaleTask;
   const started = Date.now();
-  for (let attempt=0; attempt<120 && Date.now()-started<600000; attempt++) {
-    status("智能超清处理中 · " + Math.floor((Date.now()-started)/1000) + " 秒\n任务 " + task.id + "；请勿修改待贴回的原文档。");
-    let next;
-    try { next = await upscale.query(key,task.id); }
-    catch(error) { if(error.terminal) upscaleTask=null; throw error; }
-    if (next) {
-      const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
-      upscaleTask = null;
-      if (entry.snapshot) await pastePending(entry);
-      else status("超清完成。");
-      return;
+  const control = polling.create("upscale");
+  pollControl = control;
+  setBusy(true);
+  try {
+    for (let attempt=0; attempt<120 && Date.now()-started<600000 && !control.cancelled; attempt++) {
+      status("智能超清处理中 · " + Math.floor((Date.now()-started)/1000) + " 秒\n任务 " + task.id + "；请勿修改待贴回的原文档。");
+      let next;
+      try { next = await upscale.query(key,task.id,undefined,control.controller.signal); }
+      catch(error) { if(control.cancelled)return; if(error.terminal) upscaleTask=null; throw error; }
+      if (control.cancelled) return;
+      if (next) {
+        const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
+        upscaleTask = null;
+        if (entry.snapshot) await pastePending(entry);
+        else status("超清完成。");
+        return;
+      }
+      await polling.delay(control,5000);
     }
-    await new Promise(resolve=>setTimeout(resolve,5000));
-  }
-  status("超清仍在处理，可点击继续查询原任务，不会重复提交。",true);
+    if (!control.cancelled) status("超清仍在处理，可点击继续查询原任务，不会重复提交。",true);
+  } finally { if (pollControl === control) pollControl = null; }
 }
 async function editSelection() {
   const apiKey = $("apiKey").value.trim();
@@ -441,9 +477,9 @@ async function advancedSelection() {
   status("已选取画布区域。");
 }
 async function advancedUpload() {
-  const file = await fs.getFileForOpening({types:["png","jpg","jpeg"]});
+  const file = await fs.getFileForOpening({types:imageFiles.INPUT_EXTENSIONS});
   if (!file) return;
-  const bytes = new Uint8Array(await file.read({format:storage.formats.binary}));
+  const bytes = await imageFiles.readInput(file);
   await chooseAdvancedSource(bytes, file.name);
   status("已选择图片。");
 }
@@ -472,27 +508,34 @@ async function resumeRunninghub() {
   if (!runninghubTask) return;
   const apiKey = runninghub.key($("rhKey").value), task = runninghubTask;
   const started = Date.now();
-  for (let attempt=0; attempt<120 && Date.now()-started<600000; attempt++) {
-    status(task.label + "处理中 · " + Math.floor((Date.now()-task.startedAt)/1000) + " 秒");
-    let next;
-    try { next = await runninghub.query(apiKey,task.taskId,task.appId); }
-    catch (error) { if (error.terminal) runninghubTask=null; throw error; }
-    if (next) {
-      const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
-      runninghubTask=null;
-      if (entry.snapshot) await pastePending(entry);
-      else status(task.label + "完成，可置入当前文档。");
-      return;
+  const control = polling.create("runninghub");
+  pollControl = control;
+  setBusy(true);
+  try {
+    for (let attempt=0; attempt<120 && Date.now()-started<600000 && !control.cancelled; attempt++) {
+      status(task.label + "处理中 · " + Math.floor((Date.now()-task.startedAt)/1000) + " 秒");
+      let next;
+      try { next = await runninghub.query(apiKey,task.taskId,task.appId,control.controller.signal); }
+      catch (error) { if(control.cancelled)return; if (error.terminal) runninghubTask=null; throw error; }
+      if (control.cancelled) return;
+      if (next) {
+        const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
+        runninghubTask=null;
+        if (entry.snapshot) await pastePending(entry);
+        else status(task.label + "完成，可置入当前文档。");
+        return;
+      }
+      await polling.delay(control,5000);
     }
-    await new Promise(resolve=>setTimeout(resolve,5000));
-  }
-  status("任务仍在处理，可继续查询原任务，不会重复提交。",true);
+    if (!control.cancelled) status("任务仍在处理，可继续查询原任务，不会重复提交。",true);
+  } finally { if (pollControl === control) pollControl = null; }
 }
 async function init() {
   if (initialized) return;
   initialized = true;
   setBusy(true);
   try {
+    try { await cleanupStaleResults(); } catch (_) {}
     try {
       const bytes = await storage.secureStorage.getItem(KEY);
       $("apiKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
@@ -518,7 +561,7 @@ async function init() {
     $("advancedPaste").addEventListener("click", () => guarded(advancedPaste));
     $("advancedRun").addEventListener("click", () => guarded(startRunninghub));
     $("advancedResume").addEventListener("click", () => guarded(resumeRunninghub));
-    $("advancedDiscard").addEventListener("click", () => { if (busy) return; runninghubTask=null;setBusy(false);status("已停止查询；服务端任务仍可能执行和计费。"); });
+    $("advancedDiscard").addEventListener("click", () => { if (pausePoll("runninghub")) return; if (busy) return; runninghubTask=null;setBusy(false);status("已放弃任务记录；服务端任务仍可能执行和计费。"); });
     $("modeEdit").addEventListener("click", () => setMode("edit"));
     $("modeUpscale").addEventListener("click", () => setMode("upscale"));
     for (const size of ["4k","8k"]) $("res"+size).addEventListener("click",()=>{
@@ -526,7 +569,7 @@ async function init() {
       for (const r of ["4k","8k"]) $("res"+r).className=r===size?"active":"";
     });
     $("discardUpscale").addEventListener("click",()=>{
-      if (busy) return; upscaleTask=null;setBusy(false);status("已停止跟踪本次任务；服务端任务仍可能执行并计费。重新超清会创建新任务。");
+      if (pausePoll("upscale")) return; if (busy) return; upscaleTask=null;setBusy(false);status("已放弃任务记录；服务端任务仍可能执行并计费。重新超清会创建新任务。");
     });
     $("resumeUpscale").addEventListener("click",()=>guarded(resumeUpscale));
     $("modeGenerate").addEventListener("click", () => setMode("generate"));
@@ -534,7 +577,14 @@ async function init() {
       const credentials = [[KEY,$("apiKey").value.trim()],[CVKEY,$("cvKey").value.trim()],[RHKEY,$("rhKey").value.trim()]];
       if (!credentials.some(pair=>pair[1])) throw new Error("请至少填写一个服务的密钥。");
       for (const [,key] of credentials) if (key && /[^\x21-\x7e]/.test(key)) throw new Error("密钥不能包含空格或非英文字符。");
-      for (const [name,key] of credentials) if (key) await storage.secureStorage.setItem(name,key);
+      for (const [name,key] of credentials) {
+        if (key) await storage.secureStorage.setItem(name,key);
+        else {
+          let saved = false;
+          try { saved = !!(await storage.secureStorage.getItem(name)); } catch (_) {}
+          if (saved) await storage.secureStorage.removeItem(name);
+        }
+      }
       $("keyState").textContent = "已通过 Adobe 安全存储保存在此电脑。";
       toggleAccount(false);
       status("密钥已保存，准备就绪。");
@@ -562,9 +612,11 @@ async function init() {
     $("prompt").addEventListener("keydown", async event => {
       if ((event.ctrlKey||event.metaKey) && String(event.key).toLowerCase()==="v" && !event.repeat && !busy) {
         const startedAt = Date.now();
-        const bytes = await clipboardBytes(null,true);
-        if (imagePasteEventAt >= startedAt) return;
-        if (bytes && !busy) await guarded(async()=>{ await addReferenceBytes(bytes,"粘贴图片");status("已将剪贴板图片添加到参考图。"); });
+        try {
+          const bytes = await clipboardBytes(null,true);
+          if (imagePasteEventAt >= startedAt) return;
+          if (bytes && !busy) await guarded(async()=>{ await addReferenceBytes(bytes,"粘贴图片");status("已将剪贴板图片添加到参考图。"); });
+        } catch (error) { status(error && error.message ? error.message : "剪贴板图片读取失败。",true); }
       }
     });
     $("addReference").addEventListener("click", () => guarded(pickReferences));

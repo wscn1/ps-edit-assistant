@@ -40,7 +40,7 @@ test("completed task downloads the image without forwarding the API key",async()
     global.fetch=async(url,options)=>{calls.push({url,options});return calls.length===1?response({status:"SUCCESS",results:[{nodeId:"9",outputType:"png",url:"https://rh-images-123.cos.ap-beijing.myqcloud.com/output.png"}]}):response(null,{"content-length":"8"});};
     const result=await rh.query("rh-key","123","kandinsky");
     assert.equal(result.type,"png");assert.deepEqual(result.bytes,png);
-    assert.equal(calls[1].options,undefined);
+    assert.equal(calls[1].options.headers,undefined);assert.ok(calls[1].options.signal);
     assert.equal(JSON.parse(calls[0].options.body).taskId,"123");
     assert.throws(()=>rh.resultURL("https://example.com/output.png"),/允许/);
   } finally {global.fetch=original;}

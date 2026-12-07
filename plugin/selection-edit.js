@@ -43,11 +43,23 @@ async function paste(file, snapshot) {
   await ps.core.executeAsModal(async context => {
     const doc = Array.from(ps.app.documents).find(item => item.id === snapshot.documentID);
     logic.verifyTarget(doc, snapshot);
-    let savedSelection, suspension, maskData;
+    let savedSelection, rectangularSelection, suspension, maskData;
     const previousDocument = ps.app.activeDocument;
     try {
+      const source = await ps.app.open(file);
+      let sourceCanvas;
+      try {
+        await context.hostControl.registerAutoCloseDocument(source.id);
+        const layer = source.layers[0];
+        if (!layer) throw new Error("生成图像没有可见图层。");
+        sourceCanvas = {width:source.width,height:source.height,content:layer.boundsNoEffects};
+      } finally { source.closeWithoutSaving(); }
       ps.app.activeDocument = doc;
-      if (doc.selection.bounds) savedSelection = await ps.imaging.getSelection({ documentID: doc.id });
+      if (doc.selection.bounds) {
+        const bounds = doc.selection.bounds;
+        if (doc.selection.solid && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= doc.width && bounds.bottom <= doc.height) rectangularSelection = {...bounds};
+        else savedSelection = await ps.imaging.getSelection({ documentID: doc.id });
+      }
       suspension = await context.hostControl.suspendHistory({ documentID: doc.id, name: "PS编辑助手 · 选区编辑与边缘蒙版" });
       await doc.selection.deselect();
       const replies = await ps.action.batchPlay([{
@@ -62,12 +74,27 @@ async function paste(file, snapshot) {
       if (doc.layers[0].id !== layer.id) await layer.move(doc.layers[0], ps.constants.ElementPlacement.PLACEBEFORE);
       const b = layer.boundsNoEffects;
       if (!(b.right > b.left && b.bottom > b.top)) throw new Error("智能对象边界无效。");
-      await layer.scale(snapshot.width / (b.right - b.left) * 100, snapshot.height / (b.bottom - b.top) * 100, ps.constants.AnchorPosition.TOPLEFT);
+      const target = logic.placement(sourceCanvas,sourceCanvas.content,b,snapshot);
+      await layer.scale(target.scaleX,target.scaleY,ps.constants.AnchorPosition.TOPLEFT);
       const scaled = layer.boundsNoEffects;
-      await layer.translate(snapshot.bounds.left - scaled.left, snapshot.bounds.top - scaled.top);
-      maskData = await ps.imaging.createImageDataFromBuffer(logic.mask(snapshot.width, snapshot.height, snapshot.percent), { width: snapshot.width, height: snapshot.height, components: 1, colorSpace: "Grayscale", colorProfile: "Gray Gamma 2.2" });
-      await ps.imaging.putLayerMask({ documentID: doc.id, layerID: layer.id, imageData: maskData, replace: true, targetBounds: { left: snapshot.bounds.left, top: snapshot.bounds.top } });
+      await layer.translate(target.left - scaled.left, target.top - scaled.top);
+      if (snapshot.width*snapshot.height <= 16000000) {
+        maskData = await ps.imaging.createImageDataFromBuffer(logic.mask(snapshot.width, snapshot.height, snapshot.percent), { width: snapshot.width, height: snapshot.height, components: 1, colorSpace: "Grayscale", colorProfile: "Gray Gamma 2.2" });
+        await ps.imaging.putLayerMask({ documentID: doc.id, layerID: layer.id, imageData: maskData, replace: true, targetBounds: { left: snapshot.bounds.left, top: snapshot.bounds.top } });
+      } else {
+        // Start with a black mask, then write the same smoothstep ramp in bounded rows.
+        const maskReply = await ps.action.batchPlay([{_obj:"make",new:{_class:"channel"},at:{_ref:"channel",_enum:"channel",_value:"mask"},using:{_enum:"userMaskEnabled",_value:"hideAll"},_options:{dialogOptions:"dontDisplay"}}],{});
+        if (maskReply[0] && maskReply[0]._obj === "error") throw new Error("Photoshop 无法创建选区蒙版。");
+        const rowCount = Math.max(1,Math.floor(2000000/snapshot.width));
+        for (let y=0; y<snapshot.height; y+=rowCount) {
+          const rows = Math.min(rowCount,snapshot.height-y);
+          maskData = await ps.imaging.createImageDataFromBuffer(logic.maskRows(snapshot.width,snapshot.height,snapshot.percent,y,rows),{width:snapshot.width,height:rows,components:1,colorSpace:"Grayscale",colorProfile:"Gray Gamma 2.2"});
+          try { await ps.imaging.putLayerMask({documentID:doc.id,layerID:layer.id,imageData:maskData,replace:false,targetBounds:{left:snapshot.bounds.left,top:snapshot.bounds.top+y}}); }
+          finally { maskData.dispose(); maskData=null; }
+        }
+      }
       if (savedSelection) await ps.imaging.putSelection({ documentID: doc.id, imageData: savedSelection.imageData, replace: true, targetBounds: { left: savedSelection.sourceBounds.left, top: savedSelection.sourceBounds.top } });
+      else if (rectangularSelection) await doc.selection.selectRectangle(rectangularSelection,ps.constants.SelectionType.REPLACE,0);
       await context.hostControl.resumeHistory(suspension, true);
       suspension = null;
     } catch (error) {

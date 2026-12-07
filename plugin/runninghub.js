@@ -30,6 +30,21 @@ const APPS = Object.freeze({
 });
 const API = "https://www.runninghub.cn/openapi/v2";
 const MAX_RESULT_BYTES = 150 * 1024 * 1024;
+async function request(url, options, signal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) throw new Error("查询已暂停。");
+    signal.addEventListener("abort",abort,{once:true});
+  }
+  const timer = setTimeout(abort,120000);
+  try { return await fetch(url,{...options,signal:controller.signal}); }
+  catch (error) {
+    if (signal && signal.aborted) throw new Error("查询已暂停。");
+    if (controller.signal.aborted) throw new Error("RunningHub 连接超时。若已提交任务，请先检查控制台或继续查询原任务，避免重复提交。");
+    throw new Error("RunningHub 网络连接失败，请检查网络后重试。");
+  } finally { clearTimeout(timer); if (signal) signal.removeEventListener("abort",abort); }
+}
 
 function key(value) {
   const result = String(value || "").trim();
@@ -51,7 +66,7 @@ async function upload(apiKey, bytes, type) {
   if (!mime) throw new Error("RunningHub 仅接受 PNG 或 JPEG 图片。");
   const data = new FormData();
   data.append("file", new Blob([bytes], {type:mime}), "ps-edit-assistant." + (type === "jpeg" ? "jpg" : "png"));
-  const response = await fetch(API + "/media/upload/binary", {method:"POST", headers:{Authorization:"Bearer " + key(apiKey)}, body:data});
+  const response = await request(API + "/media/upload/binary", {method:"POST", headers:{Authorization:"Bearer " + key(apiKey)}, body:data});
   const result = await json(response, "上传图片");
   const fileName = result.data && result.data.fileName;
   if (typeof fileName !== "string" || !fileName || fileName.includes("..") || /^https?:/i.test(fileName)) throw new Error("RunningHub 未返回有效的图片文件名。");
@@ -60,7 +75,7 @@ async function upload(apiKey, bytes, type) {
 async function submit(apiKey, appId, fileName) {
   const selected = app(appId);
   const body = {nodeInfoList:[{nodeId:selected.inputNode,fieldName:"image",fieldValue:fileName}],instanceType:"default",usePersonalQueue:false};
-  const response = await fetch(API + "/run/" + selected.route, {method:"POST", headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const response = await request(API + "/run/" + selected.route, {method:"POST", headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify(body)});
   const result = await json(response, "提交任务");
   if (!result.taskId || result.status === "FAILED") throw new Error(result.errorMessage || "RunningHub 未返回任务 ID。");
   return String(result.taskId);
@@ -72,15 +87,15 @@ function resultURL(value) {
   if (url.protocol !== "https:" || !(host.endsWith(".myqcloud.com") || host.endsWith(".tos-cn-beijing.volces.com"))) throw new Error("RunningHub 结果地址不在允许的图片服务域名内。");
   return url.toString();
 }
-async function query(apiKey, taskId, appId) {
+async function query(apiKey, taskId, appId, signal) {
   const selected = app(appId);
-  const response = await fetch(API + "/query", {method:"POST",headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify({taskId})});
+  const response = await request(API + "/query", {method:"POST",headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify({taskId})},signal);
   const result = await json(response, "查询任务");
   if (result.status === "FAILED") { const error = new Error(result.errorMessage || "RunningHub 任务失败。"); error.terminal = true; throw error; }
   if (result.status !== "SUCCESS") return null;
   const item = (result.results || []).find(entry => String(entry.nodeId) === selected.outputNode && /^(png|jpg|jpeg)$/i.test(entry.outputType || ""));
   if (!item) { const error = new Error("任务完成，但未找到图片结果。"); error.terminal = true; throw error; }
-  const image = await fetch(resultURL(item.url));
+  const image = await request(resultURL(item.url),{},signal);
   if (!image.ok) throw new Error("下载放大结果失败（HTTP " + image.status + "）。可继续查询原任务。");
   const contentLength = Number(image.headers && image.headers.get("content-length"));
   if (contentLength > MAX_RESULT_BYTES) throw new Error("结果图片超过 150MB，无法载入插件。");

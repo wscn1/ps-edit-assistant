@@ -11,17 +11,17 @@ function fixture() {
   nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;
   let crownDrawn=false;
   nodes.advancedCrown.getContext=()=>({scale(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){crownDrawn=true;},fillRect(){}});
-  let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null;const captures=[],pastePercents=[];
-  const files=[],saved=[],uploads=[];let clip={"text/plain":"text"},nativePasteBytes=null;
+  let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null,holdQuery=null;const captures=[],pastePercents=[];
+  const files=[],saved=[],uploads=[],secrets=new Map([["ark-api-key","key"],["cv-upscale-api-key","key"],["runninghub-api-key","key"]]);let clip={"text/plain":"text"},nativePasteBytes=null;
   const modules={
-    uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getFileForOpening(options){return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(){return new Uint8Array([107,101,121]);}}},entrypoints:{setup(v){setup=v;}}},
+    uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getFileForOpening(options){return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(name){if(!secrets.has(name))throw new Error("missing");return new Uint8Array(Array.from(secrets.get(name)).map(c=>c.charCodeAt(0)));},async setItem(name,value){secrets.set(name,value);},async removeItem(name){secrets.delete(name);}}},entrypoints:{setup(v){setup=v;}}},
     photoshop:{app:{documents:[{id:1}],activeDocument:{selection:{bounds:null}}}},"./core.js":{...core,async generate(key,body){assert.equal(key,"key");request=body;return {bytes:new Uint8Array([++count]),type:"png",size:"2048x2048"};}},
-    "./config.js":config,"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){pasted++;pastePercents.push(snapshot.percent);}},
-    "./clipboard.js":require("../plugin/clipboard.js"),"./image-files.js":{async jpeg(file){return "preview-"+file.bytes[0];},async pasteClipboard(){if(!nativePasteBytes)throw new Error("no image");return{async read(){return nativePasteBytes;},async delete(){}};}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}},
+    "./polling.js":require("../plugin/polling.js"),"./config.js":config,"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){pasted++;pastePercents.push(snapshot.percent);}},
+    "./clipboard.js":require("../plugin/clipboard.js"),"./image-files.js":{INPUT_EXTENSIONS:["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"],async readInput(file){return new Uint8Array(await file.read());},async jpeg(file){return "preview-"+file.bytes[0];},async pasteClipboard(){if(!nativePasteBytes)throw new Error("no image");return{async read(){return nativePasteBytes;},async delete(){}};}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(holdQuery)return await holdQuery.promise;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}},
     "./runninghub.js":{APPS:{kandinsky:{id:"kandinsky",name:"Kandinsky 放大降噪",action:"放大降噪"},zimage:{id:"zimage",name:"Z-Image 去伪存真",action:"高清洗图"},flux:{id:"flux",name:"FLUX 提质增速高清放大",action:"高清放大"}},app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name){advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(){return{bytes:new Uint8Array([98]),type:"png"};}}
   };
-  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{require(n){assert.ok(modules[n],n);return modules[n];},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
-  return{nodes,files,saved,uploads,captures,pastePercents,crownDrawn:()=>crownDrawn,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),fail(){failQuery=true;}};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
+  return{nodes,files,saved,uploads,captures,pastePercents,crownDrawn:()=>crownDrawn,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
 }
 async function gen(f){f.nodes.modeGenerate.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();}
 function action(card,name){return card.children.flatMap(c=>c.children||[]).find(c=>c.textContent===name).listeners.click();}
@@ -41,6 +41,21 @@ test("interrupted query resumes the same task without resubmission",async()=>{
  const f=fixture();await f.show();await gen(f);f.fail();await action(f.nodes.history.children[0],"超清");assert.equal(f.nodes.resumeUpscale.style.display,"block");
  await f.nodes.resumeUpscale.listeners.click();assert.equal(f.counts().submitCount,1);assert.equal(f.counts().queryCount,2);assert.equal(f.nodes.history.children.length,2);
 });
+test("polling can be paused without losing the task ID and resumed without a second submission",async()=>{
+ const f=fixture();await f.show();await gen(f);f.hold();
+ const pending=action(f.nodes.history.children[0],"超清");
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.nodes.discardUpscale.disabled,false);
+ f.nodes.discardUpscale.listeners.click();f.release();await pending;
+ assert.equal(f.nodes.resumeUpscale.style.display,"block");assert.equal(f.counts().submitCount,1);
+ await f.nodes.resumeUpscale.listeners.click();assert.equal(f.counts().submitCount,1);assert.equal(f.nodes.history.children.length,2);
+});
+test("saving cleared credential field removes the old secret",async()=>{
+ const f=fixture();await f.show();f.nodes.rhKey.value="";
+ await f.nodes.saveKey.listeners.click();
+ assert.equal(f.secrets.has("runninghub-api-key"),false);
+ assert.equal(f.secrets.get("ark-api-key"),"key");
+});
 test("selection upscale does not require prompt and automatically pastes its result",async()=>{
  const f=fixture();await f.show();await f.nodes.useSelection.listeners.click();f.nodes.modeUpscale.listeners.click();assert.equal(f.nodes.promptArea.style.display,"none");await f.nodes.run.listeners.click();assert.equal(f.counts().pasted,1);assert.equal(f.counts().submitCount,1);
 });
@@ -57,6 +72,14 @@ test("selection stays image1, uploads follow it, all edit references go to API i
 test("upload-only edit and upload upscale require no selection and do not auto-paste",async()=>{
  const f=fixture();await f.show();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();f.nodes.prompt.value="修复";await f.nodes.run.listeners.click();assert.equal(f.counts().pasted,0);
  f.nodes.modeUpscale.listeners.click();await f.nodes.run.listeners.click();assert.equal(f.counts().submitCount,1);assert.equal(f.counts().pasted,0);
+});
+test("a failed image in a multi-file upload does not leave a partial reference list",async()=>{
+ const f=fixture();await f.show();
+ f.uploads.push({name:"valid.jpg",async read(){return new Uint8Array([255,216,255]);}});
+ f.uploads.push({name:"broken.webp",async read(){throw new Error("bad image");}});
+ await f.nodes.addReference.listeners.click();
+ assert.equal(f.nodes.references.children.length,0);
+ assert.match(f.nodes.status.textContent,/bad image/);
 });
 test("upscale target stays in a compact row and switches by image label or keyboard",async()=>{
  const f=fixture();await f.show();upload(f,"first.jpg");await f.nodes.addReference.listeners.click();upload(f,"second.jpg");await f.nodes.addReference.listeners.click();
