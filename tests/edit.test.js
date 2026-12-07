@@ -172,7 +172,7 @@ test("large selection snapshot uses Photoshop bicubic reduction at 3000px withou
 test("selection snapshot reads the composite at 3000px without opening another document",async()=>{
  const calls=[];const jpeg="/9j/2Q==";let disposed=false;
  const doc={id:1,width:8000,height:6000,mode:"rgb",activeHistoryState:{id:9},selection:{solid:true,bounds:{left:500,top:300,right:6500,bottom:4300}},async duplicate(){throw new Error("should not duplicate");}};
- const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"}},core:{async executeAsModal(fn){await fn({});}},imaging:{
+ const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"}},core:{async executeAsModal(){throw new Error("read-only capture must not enter modal state");}},imaging:{
    async getPixels(options){calls.push(options);return {imageData:{width:3000,height:2000,dispose(){disposed=true;}}};},
    async encodeImageData(options){assert.equal(options.base64,true);return jpeg;}
  }};
@@ -184,4 +184,14 @@ test("selection snapshot reads the composite at 3000px without opening another d
  assert.deepEqual({...calls[0].targetSize},{width:3000,height:2000});
  assert.equal(snap.image,"data:image/jpeg;base64,"+jpeg);
  assert.equal(snap.width,6000);assert.equal(snap.height,4000);assert.equal(disposed,true);
+});
+test("read-only snapshot rejects a selection changed while Photoshop was reading pixels",async()=>{
+ const doc={id:1,width:500,height:500,mode:"rgb",activeHistoryState:{id:1},selection:{solid:true,bounds:{left:20,top:20,right:120,bottom:120}}};
+ const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"}},core:{async executeAsModal(){throw new Error("must not enter modal state");}},imaging:{
+   async getPixels(){doc.selection.bounds={left:30,top:20,right:130,bottom:120};return {imageData:{width:100,height:100,dispose(){}}};},
+   async encodeImageData(){return "/9j/2Q==";}
+ }};
+ const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");throw new Error(name);}};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
+ await assert.rejects(sandbox.module.exports.capture(20),/读取选区期间原文档或选区发生变化/);
 });

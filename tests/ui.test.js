@@ -182,6 +182,15 @@ test("existing upload is not replaced by an active canvas selection",async()=>{
  const f=fixture();await f.show();f.select();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();
  assert.equal(f.nodes.references.children.length,1);assert.equal(f.counts().pasted,0);
 });
+test("selection reference and inpaint preview reuse captured JPEG without reopening Photoshop",async()=>{
+ const f=fixture();await f.show();await f.nodes.useSelection.listeners.click();
+ assert.equal(f.nodes.references.children.length,1);
+ assert.equal(f.events.filter(event=>event==="preview").length,0);
+ f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[3].listeners.click();
+ await f.nodes.advancedSelection.listeners.click();
+ assert.equal(f.events.filter(event=>event==="preview").length,0);
+ assert.match(f.nodes.advancedSourcePreview.src,/^data:image\/jpeg;base64,/);
+});
 test("Kandinsky stays in the optional advanced area and selection results paste back independently",async()=>{
  const f=fixture();await f.show();
  f.nodes.advancedToggle.listeners.click();

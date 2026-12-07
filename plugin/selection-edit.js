@@ -24,19 +24,31 @@ async function captureComposite(doc, area) {
   } catch (_) { return null; }
   finally { if (pixels && pixels.imageData) { try { pixels.imageData.dispose(); } catch (_) {} } }
 }
+function selectionContext(percent) {
+  if (!ps.app.documents.length) throw new Error("请先打开需要编辑的图像。");
+  const doc = ps.app.activeDocument;
+  if (!doc.selection.bounds || !doc.selection.solid) throw new Error("请使用矩形选框工具（羽化设为 0）框选；边缘渐变由插件蒙版生成。");
+  if (doc.mode !== ps.constants.DocumentMode.RGB) throw new Error("选区编辑目前支持 RGB 文档，请先转换文档模式。");
+  return {doc, area:logic.geometry(doc.selection.bounds, doc.width, doc.height, percent),
+    documentWidth:doc.width, documentHeight:doc.height, historyID:doc.activeHistoryState.id};
+}
 async function capture(percent) {
+  // Reading composite pixels needs no modal scope. Keeping it outside avoids
+  // the workspace flash caused by entering Photoshop's modal UI state.
+  const initial = selectionContext(percent);
+  const image = await captureComposite(initial.doc, initial.area);
+  if (image) {
+    const current = selectionContext(percent);
+    if (current.doc.id !== initial.doc.id || current.historyID !== initial.historyID ||
+        current.documentWidth !== initial.documentWidth || current.documentHeight !== initial.documentHeight ||
+        Object.keys(initial.area.bounds).some(key => current.area.bounds[key] !== initial.area.bounds[key]))
+      throw new Error("读取选区期间原文档或选区发生变化，请重新使用选区参考。");
+    return { ...initial.area, documentID: initial.doc.id, documentWidth: initial.documentWidth,
+      documentHeight: initial.documentHeight, historyID: initial.historyID, image };
+  }
   let snapshot;
   await ps.core.executeAsModal(async context => {
-    if (!ps.app.documents.length) throw new Error("请先打开需要编辑的图像。");
-    const doc = ps.app.activeDocument;
-    if (!doc.selection.bounds || !doc.selection.solid) throw new Error("请使用矩形选框工具（羽化设为 0）框选；边缘渐变由插件蒙版生成。");
-    if (doc.mode !== ps.constants.DocumentMode.RGB) throw new Error("选区编辑目前支持 RGB 文档，请先转换文档模式。");
-    const area = logic.geometry(doc.selection.bounds, doc.width, doc.height, percent);
-    const image = await captureComposite(doc, area);
-    if (image) {
-      snapshot = { ...area, documentID: doc.id, documentWidth: doc.width, documentHeight: doc.height, historyID: doc.activeHistoryState.id, image };
-      return;
-    }
+    const {doc,area} = selectionContext(percent);
     let copy, file;
     try {
       // Photoshop performs the reduction in its own document engine, avoiding a

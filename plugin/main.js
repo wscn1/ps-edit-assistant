@@ -230,7 +230,10 @@ async function addReferenceBytes(bytes,name,snapshot) {
   const type=core.imageType(bytes);checkReference(bytes,!!snapshot);
   const file=await writeTemp(bytes,type);
   const ref={name,file,length:bytes.length,data:"data:image/"+type+";base64,"+core.encode(bytes),snapshot};
-  try { ref.thumb="data:image/jpeg;base64,"+await imageFiles.jpeg(file,96,100000,false); } catch (_) {}
+  // The selection snapshot is already an encoded JPEG. Reopening it in
+  // Photoshop just to make a thumbnail flashes the workspace unnecessarily.
+  if (snapshot) ref.thumb=ref.data;
+  else try { ref.thumb="data:image/jpeg;base64,"+await imageFiles.jpeg(file,96,100000,false); } catch (_) {}
   if(snapshot) { const old=references.findIndex(r=>r.snapshot); if(old<0) references.unshift(ref); else { const previous=references[old]; references.splice(old,1,ref); previous.file.delete().catch(()=>{}); } }
   else references.push(ref);
   referenceState();
@@ -526,7 +529,7 @@ async function chooseAdvancedSource(bytes, name, snapshot=null) {
   clearMaskMarks();
   $("inpaintMaskName").textContent="尚未绘制蒙版";
   $("advancedSourceName").textContent = name;
-  try { $("advancedSourcePreview").src = "data:image/jpeg;base64," + await imageFiles.jpeg(file,320,220000,false); $("advancedMaskStage").style.display = "inline-block"; }
+  try { $("advancedSourcePreview").src = snapshot ? "data:image/" + type + ";base64," + core.encode(bytes) : "data:image/jpeg;base64," + await imageFiles.jpeg(file,320,220000,false); $("advancedMaskStage").style.display = "inline-block"; }
   catch (_) { $("advancedMaskStage").style.display = "none"; }
   if (previous) { try { await previous.file.delete(); } catch (_) {} }
 }
