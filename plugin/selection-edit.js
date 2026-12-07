@@ -44,11 +44,20 @@ async function capture(percent) {
         Object.keys(initial.area.bounds).some(key => current.area.bounds[key] !== initial.area.bounds[key]))
       throw new Error("读取选区期间原文档或选区发生变化，请重新使用选区参考。");
     return { ...initial.area, documentID: initial.doc.id, documentWidth: initial.documentWidth,
-      documentHeight: initial.documentHeight, historyID: initial.historyID, image };
+      documentHeight: initial.documentHeight, historyID: initial.historyID, image, captureMode:"direct" };
   }
   let snapshot;
   await ps.core.executeAsModal(async context => {
     const {doc,area} = selectionContext(percent);
+    // Some Photoshop builds reject read-only Imaging calls outside a modal
+    // scope. Retry there before opening any temporary document.
+    const modalImage = await captureComposite(doc,area);
+    if (modalImage) {
+      snapshot = { ...area, documentID:doc.id, documentWidth:doc.width,
+        documentHeight:doc.height, historyID:doc.activeHistoryState.id,
+        image:modalImage, captureMode:"modal" };
+      return;
+    }
     let copy, file;
     try {
       // Photoshop performs the reduction in its own document engine, avoiding a
@@ -69,7 +78,8 @@ async function capture(percent) {
       const bytes = new Uint8Array(await file.read({ format: storage.formats.binary }));
       if (bytes.length > 30 * 1024 * 1024) throw new Error("选区快照超过接口 30MB 上限，请缩小选区。");
       const { encode } = require("./core.js");
-      snapshot = { ...area, documentID: doc.id, documentWidth: doc.width, documentHeight: doc.height, historyID: doc.activeHistoryState.id, image: "data:image/jpeg;base64," + encode(bytes) };
+      snapshot = { ...area, documentID: doc.id, documentWidth: doc.width, documentHeight: doc.height,
+        historyID: doc.activeHistoryState.id, image: "data:image/jpeg;base64," + encode(bytes), captureMode:"compatibility" };
     } finally {
       if (copy) copy.closeWithoutSaving();
       ps.app.activeDocument = doc;

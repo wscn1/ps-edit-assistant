@@ -183,7 +183,21 @@ test("selection snapshot reads the composite at 3000px without opening another d
  assert.deepEqual({...calls[0].sourceBounds},{left:500,top:300,right:6500,bottom:4300});
  assert.deepEqual({...calls[0].targetSize},{width:3000,height:2000});
  assert.equal(snap.image,"data:image/jpeg;base64,"+jpeg);
+ assert.equal(snap.captureMode,"direct");
  assert.equal(snap.width,6000);assert.equal(snap.height,4000);assert.equal(disposed,true);
+});
+test("selection read retries inside modal without duplicating a document",async()=>{
+ let inModal=false,reads=0;
+ const doc={id:1,width:400,height:300,mode:"rgb",activeHistoryState:{id:9},selection:{solid:true,bounds:{left:10,top:20,right:210,bottom:120}},async duplicate(){throw new Error("unexpected duplicate");}};
+ const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"}},core:{async executeAsModal(fn){inModal=true;try{await fn({});}finally{inModal=false;}}},imaging:{
+   async getPixels(){reads++;if(!inModal)throw new Error("modal required");return {imageData:{width:200,height:100,dispose(){}}};},
+   async encodeImageData(){return "/9j/2Q==";}
+ }};
+ const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");throw new Error(name);}};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
+ const snap=await sandbox.module.exports.capture(20);
+ assert.equal(reads,2);assert.equal(snap.captureMode,"modal");
+ assert.equal(snap.image,"data:image/jpeg;base64,/9j/2Q==");
 });
 test("read-only snapshot rejects a selection changed while Photoshop was reading pixels",async()=>{
  const doc={id:1,width:500,height:500,mode:"rgb",activeHistoryState:{id:1},selection:{solid:true,bounds:{left:20,top:20,right:120,bottom:120}}};

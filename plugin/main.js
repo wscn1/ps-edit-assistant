@@ -240,9 +240,10 @@ async function addReferenceBytes(bytes,name,snapshot) {
 }
 async function useSelection() {
   const snapshot=await selectionEdit.capture(Number($("blendPercent").value));
+  const compatibility=snapshot.captureMode==="compatibility";
   const bytes=core.decode(snapshot.image.split(",")[1]);delete snapshot.image;
   await addReferenceBytes(bytes,"选区快照",snapshot);
-  status("已添加选区参考。");
+  status(compatibility ? "已添加选区参考（兼容快照模式）。" : "已添加选区参考。");
 }
 async function pickReferences() {
   const selected=await fs.getFileForOpening({types:imageFiles.INPUT_EXTENSIONS,allowMultiple:true});
@@ -535,10 +536,11 @@ async function chooseAdvancedSource(bytes, name, snapshot=null) {
 }
 async function advancedSelection() {
   const snapshot = await selectionEdit.capture(Number($("advancedBlendPercent").value));
+  const compatibility=snapshot.captureMode==="compatibility";
   const bytes = core.decode(snapshot.image.split(",")[1]);
   delete snapshot.image;
   await chooseAdvancedSource(bytes, "画布选区", snapshot);
-  status("已选取画布区域。");
+  status(compatibility ? "已选取画布区域（兼容快照模式）。" : "已选取画布区域。");
 }
 async function advancedUpload() {
   const file = await fs.getFileForOpening({types:imageFiles.INPUT_EXTENSIONS});
