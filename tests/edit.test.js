@@ -99,6 +99,16 @@ test("cleanup after a committed paste cannot trigger a duplicate retry",async()=
   assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===true));
   assert.ok(!f.calls.some(x=>x[0]==="resume"&&x[2]===false));
 });
+test("retry recognizes the already committed result layer without placing another copy",async()=>{
+  const f=hostFixture();f.snapshot.pasteToken="#same-result";
+  const first=await f.edit.paste({},f.snapshot);
+  assert.equal(first.alreadyPlaced,false);
+  const count=f.calls.filter(x=>Array.isArray(x)&&x[0]==="placeEvent").length;
+  f.doc.activeHistoryState.id=5;
+  const retry=await f.edit.paste({},f.snapshot);
+  assert.equal(retry.alreadyPlaced,true);
+  assert.equal(f.calls.filter(x=>Array.isArray(x)&&x[0]==="placeEvent").length,count);
+});
 test("modal contention is reported before a paste begins",async()=>{
   const f=hostFixture("modal");
   await assert.rejects(f.edit.paste({},f.snapshot),/进入 Photoshop 贴回操作失败：Photoshop 正在执行其他操作/);
@@ -148,10 +158,30 @@ test("large selection snapshot uses Photoshop bicubic reduction at 3000px withou
  const file={async read(){return jpeg;},async delete(){tempDeleted=true;}};
  const copy={id:2,width:6000,height:4000,selection:{async deselect(){calls.push("deselect");}},async crop(bounds){calls.push(["crop",bounds]);},async resizeImage(w,h,res,method){calls.push(["resize",w,h,method]);},async flatten(){calls.push("flatten");},saveAs:{async jpg(entry,options){assert.equal(entry,file);assert.equal(options.quality,12);calls.push("jpg");}},closeWithoutSaving(){calls.push("close");}};
  const doc={id:1,width:8000,height:6000,mode:"rgb",activeHistoryState:{id:9},selection:{solid:true,bounds:{left:500,top:300,right:6500,bottom:4300}},async duplicate(name,merged){assert.equal(merged,true);calls.push("duplicate");return copy;}};
- const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"},ResampleMethod:{BICUBICSHARPER:"bicubicSharper"}},core:{async executeAsModal(fn){await fn({hostControl:{async registerAutoCloseDocument(id){assert.equal(id,2);}}});}}};
+ const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"},ResampleMethod:{BICUBICSHARPER:"bicubicSharper"}},core:{async executeAsModal(fn){await fn({hostControl:{async registerAutoCloseDocument(id){assert.equal(id,2);}}});}},imaging:{
+   async getPixels(){calls.push("trimmedRead");return {imageData:{width:2999,height:2000,dispose(){calls.push("pixelsDisposed");}}};},
+   async encodeImageData(){throw new Error("trimmed pixels must not be encoded");}
+ }};
  const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{formats:{binary:"binary"},localFileSystem:{async getTemporaryFolder(){return{async createFile(){return file;}}}}}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");if(name==="./core.js")return core;throw new Error(name);}};
  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
  const snap=await sandbox.module.exports.capture(20);
  assert.deepEqual(calls.find(x=>Array.isArray(x)&&x[0]==="resize"),["resize",3000,2000,"bicubicSharper"]);
+ assert.ok(calls.includes("trimmedRead"));assert.ok(calls.includes("pixelsDisposed"));
  assert.equal(snap.width,6000);assert.equal(snap.height,4000);assert.equal(snap.bounds.left,500);assert.equal(snap.documentID,1);assert.ok(snap.image.startsWith("data:image/jpeg;base64,"));assert.equal(ps.app.activeDocument,doc);assert.equal(tempDeleted,true);
+});
+test("selection snapshot reads the composite at 3000px without opening another document",async()=>{
+ const calls=[];const jpeg="/9j/2Q==";let disposed=false;
+ const doc={id:1,width:8000,height:6000,mode:"rgb",activeHistoryState:{id:9},selection:{solid:true,bounds:{left:500,top:300,right:6500,bottom:4300}},async duplicate(){throw new Error("should not duplicate");}};
+ const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"}},core:{async executeAsModal(fn){await fn({});}},imaging:{
+   async getPixels(options){calls.push(options);return {imageData:{width:3000,height:2000,dispose(){disposed=true;}}};},
+   async encodeImageData(options){assert.equal(options.base64,true);return jpeg;}
+ }};
+ const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");throw new Error(name);}};
+ vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
+ const snap=await sandbox.module.exports.capture(20);
+ assert.equal(calls.length,1);assert.equal(calls[0].documentID,1);
+ assert.deepEqual({...calls[0].sourceBounds},{left:500,top:300,right:6500,bottom:4300});
+ assert.deepEqual({...calls[0].targetSize},{width:3000,height:2000});
+ assert.equal(snap.image,"data:image/jpeg;base64,"+jpeg);
+ assert.equal(snap.width,6000);assert.equal(snap.height,4000);assert.equal(disposed,true);
 });

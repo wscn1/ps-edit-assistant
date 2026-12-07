@@ -408,12 +408,15 @@ async function runWithSelection() {
 }
 async function pastePending(entry) {
   if (!entry.snapshot) return;
+  // Keep this marker stable across retries, including a retry after Photoshop
+  // committed the history step but the host did not return a clean response.
+  if (!entry.snapshot.pasteToken) entry.snapshot.pasteToken = "#" + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
   let result;
   try { result = await selectionEdit.paste(entry.file, entry.snapshot); }
   catch (err) { throw new Error("结果已保留，贴回未完成：" + (err && err.message ? err.message : "Photoshop 未提供错误详情") + " 可在对应结果下重试贴回，不会再次调用 API。"); }
   entry.snapshot = null;
   if (entry.retry) entry.retry.style.display = "none";
-  status(result && result.selectionWarning ? "已贴回；原选区未恢复，请重新框选。" : "已贴回。",!!(result && result.selectionWarning));
+  status(result && result.selectionWarning ? "已贴回；原选区未恢复，请重新框选。" : result && result.alreadyPlaced ? "已确认结果在原文档中，无需重复贴回。" : "已贴回。",!!(result && result.selectionWarning));
 }
 function cvKey() {
   const key = $("cvKey").value.trim();

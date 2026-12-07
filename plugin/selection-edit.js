@@ -3,6 +3,27 @@ const ps = require("photoshop");
 const { storage } = require("uxp");
 const logic = require("./edit-core.js");
 const maskEditor = require("./mask-editor.js");
+async function captureComposite(doc, area) {
+  if (!ps.imaging || !ps.imaging.getPixels || !ps.imaging.encodeImageData) return null;
+  const scale = Math.min(1, 3000 / Math.max(area.width, area.height));
+  const width = Math.max(1, Math.round(area.width * scale));
+  const height = Math.max(1, Math.round(area.height * scale));
+  let pixels;
+  try {
+    pixels = await ps.imaging.getPixels({
+      documentID: doc.id, sourceBounds: area.bounds, targetSize: {width, height},
+      colorSpace: "RGB", colorProfile: "sRGB IEC61966-2.1", componentSize: 8, applyAlpha: true
+    });
+    // getPixels can trim transparent margins. The source frame must stay exact
+    // or the generated result would be placed against a different crop.
+    if (!pixels || !pixels.imageData || pixels.imageData.width !== width || pixels.imageData.height !== height) return null;
+    const encoded = await ps.imaging.encodeImageData({imageData:pixels.imageData,base64:true});
+    if (typeof encoded !== "string" || !encoded.length) return null;
+    if (encoded.length * 3 / 4 > 30 * 1024 * 1024) return null;
+    return "data:image/jpeg;base64," + encoded;
+  } catch (_) { return null; }
+  finally { if (pixels && pixels.imageData) { try { pixels.imageData.dispose(); } catch (_) {} } }
+}
 async function capture(percent) {
   let snapshot;
   await ps.core.executeAsModal(async context => {
@@ -11,6 +32,11 @@ async function capture(percent) {
     if (!doc.selection.bounds || !doc.selection.solid) throw new Error("请使用矩形选框工具（羽化设为 0）框选；边缘渐变由插件蒙版生成。");
     if (doc.mode !== ps.constants.DocumentMode.RGB) throw new Error("选区编辑目前支持 RGB 文档，请先转换文档模式。");
     const area = logic.geometry(doc.selection.bounds, doc.width, doc.height, percent);
+    const image = await captureComposite(doc, area);
+    if (image) {
+      snapshot = { ...area, documentID: doc.id, documentWidth: doc.width, documentHeight: doc.height, historyID: doc.activeHistoryState.id, image };
+      return;
+    }
     let copy, file;
     try {
       // Photoshop performs the reduction in its own document engine, avoiding a
@@ -43,10 +69,16 @@ async function capture(percent) {
 async function paste(file, snapshot) {
   let stage = "进入 Photoshop 贴回操作";
   let selectionWarning = false;
+  let alreadyPlaced = false;
   try {
   await ps.core.executeAsModal(async context => {
     stage = "核对原文档";
     const doc = Array.from(ps.app.documents).find(item => item.id === snapshot.documentID);
+    if (doc && snapshot.pasteToken && Array.from(doc.layers).some(layer => String(layer.name || "").includes(snapshot.pasteToken))) {
+      stage = "确认已有贴回图层";
+      alreadyPlaced = true;
+      return;
+    }
     logic.verifyTarget(doc, snapshot);
     let savedSelection, rectangularSelection, suspension, maskData;
     const previousDocument = ps.app.activeDocument;
@@ -119,6 +151,9 @@ async function paste(file, snapshot) {
         else if (rectangularSelection) await doc.selection.selectRectangle(rectangularSelection,ps.constants.SelectionType.REPLACE,0);
       } catch (_) { selectionWarning = true; }
       stage = "提交历史记录";
+      // The marker is written only after the mask is complete. A failed
+      // rollback must never make an unfinished layer look safe to retry-skip.
+      if (snapshot.pasteToken) layer.name += " · " + snapshot.pasteToken;
       await context.hostControl.resumeHistory(suspension, true);
       suspension = null;
     } catch (error) {
@@ -144,7 +179,7 @@ async function paste(file, snapshot) {
     if (error && typeof error.message === "string" && error.message.includes("失败：")) throw error;
     throw new Error(stage + "失败：" + hostError(error));
   }
-  return {selectionWarning};
+  return {selectionWarning,alreadyPlaced};
 }
 function hostError(error) {
   if (error && error.number === 9) return "Photoshop 正在执行其他操作，请稍后重试";
