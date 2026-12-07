@@ -10,6 +10,8 @@ const upscale = require("./upscale.js");
 const imageFiles = require("./image-files.js");
 const clipboard = require("./clipboard.js");
 const runninghub = require("./runninghub.js");
+const lora = require("./lora.js");
+const maskEditor = require("./mask-editor.js");
 const polling = require("./polling.js");
 const updates = require("./updates.js");
 const pluginVersion = require("./manifest.json").version;
@@ -32,6 +34,9 @@ let accountOpen = false;
 let advancedOpen = false;
 let advancedApp = null;
 let advancedSource = null;
+let inpaintStrokes = [];
+let activeStroke = null;
+let loraNames = [lora.DEFAULT];
 let runninghubTask = null;
 let pollControl = null;
 const advancedButtons = [];
@@ -107,6 +112,9 @@ function selectAdvancedApp(id) {
   $("advancedTitle").textContent = advancedApp.name;
   $("advancedWork").style.display = "block";
   $("advancedRun").textContent = "开始" + advancedApp.action;
+  $("inpaintOptions").style.display = id === "inpaint" ? "block" : "none";
+  $("advancedMaskOverlay").style.display = id === "inpaint" ? "block" : "none";
+  $("advancedBlendLabel").textContent = id === "inpaint" ? "笔触边缘过渡" : "贴回边缘过渡";
   advancedButtons.forEach(button => { button.className = button.appId === id ? "active" : ""; });
 }
 function renderAdvancedApps() {
@@ -136,9 +144,10 @@ function setMode(next, force = false) {
 }
 function setBusy(value) {
   busy = value;
-  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun"].forEach(id => { $(id).disabled = value; });
+  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun", "inpaintPrompt", "inpaintDenoise", "inpaintBrush", "inpaintUseLora", "inpaintLoraName", "inpaintSaveLora", "inpaintRemoveLora", "inpaintUndo", "inpaintClear"].forEach(id => { $(id).disabled = value; });
   referenceButtons.forEach(button => { button.disabled = value; });
   advancedButtons.forEach(button => { button.disabled = value; });
+  for(const button of $("inpaintLoraList").children)button.disabled=value;
   historyButtons.forEach(button => { button.disabled = value; });
   $("discardUpscale").style.display = upscaleTask ? "block" : "none";
   $("discardUpscale").disabled = !upscaleTask || (value && (!pollControl || pollControl.kind !== "upscale"));
@@ -337,13 +346,13 @@ async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceM
   if (prompt) {
     const promptText = document.createElement("p"); promptText.className = "resultPrompt"; promptText.textContent = prompt; card.appendChild(promptText);
     const reuse = document.createElement("button"); reuse.className = "small reusePrompt"; reuse.textContent = "复用提示词";
-    reuse.addEventListener("click", () => { if (busy) return; setMode(entry.sourceMode); $("prompt").value = entry.prompt; status("提示词已填入，可继续修改。"); });
+    reuse.addEventListener("click", () => { if (busy) return; if(entry.sourceMode==="inpaint"){toggleAdvanced(true);selectAdvancedApp("inpaint");$("inpaintPrompt").value=entry.prompt;}else{toggleAdvanced(false);setMode(entry.sourceMode);$("prompt").value=entry.prompt;} status("提示词已填入，可继续修改。"); });
     card.appendChild(reuse); entry.reuse = reuse; historyButtons.push(reuse);
   }
   const preview = document.createElement("img"); preview.className = "resultPreview"; preview.alt = label;
   card.appendChild(preview);
   const row = document.createElement("div"); row.className = "resultActions"; card.appendChild(row);
-  entry.card = card; entry.buttons = [];
+  entry.card = card; entry.preview = preview; entry.title = title; entry.buttons = [];
   const firstButton = historyButtons.length;
   button(row,"置入",()=>importImage(entry,false));
   button(row,"新文档",()=>importImage(entry,true));
@@ -357,9 +366,13 @@ async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceM
   $("history").insertBefore(card,$("history").firstChild);
   $("empty").style.display = "none";
   $("historyCount").textContent = "结果 · " + history.length;
-  try { preview.src = "data:image/jpeg;base64," + await imageFiles.jpeg(file,400,500000,false); }
-  catch (_) { preview.style.display = "none"; title.textContent += " · 预览不可用，可保存原图"; }
+  // Paste before asking Photoshop to open a second temporary preview document.
+  if (!snapshot) await previewResult(entry);
   return entry;
+}
+async function previewResult(entry) {
+  try { entry.preview.src = "data:image/jpeg;base64," + await imageFiles.jpeg(entry.file,400,500000,false); }
+  catch (_) { entry.preview.style.display = "none"; entry.title.textContent += " · 预览不可用，可保存原图"; }
 }
 async function deleteResult(entry) {
   try { await entry.file.delete(); } catch (_) {}
@@ -395,11 +408,12 @@ async function runWithSelection() {
 }
 async function pastePending(entry) {
   if (!entry.snapshot) return;
-  try { await selectionEdit.paste(entry.file, entry.snapshot); }
-  catch (err) { throw new Error("结果已保留，贴回未完成：" + err.message + " 可在对应结果下重试贴回，不会再次调用 API。"); }
+  let result;
+  try { result = await selectionEdit.paste(entry.file, entry.snapshot); }
+  catch (err) { throw new Error("结果已保留，贴回未完成：" + (err && err.message ? err.message : "Photoshop 未提供错误详情") + " 可在对应结果下重试贴回，不会再次调用 API。"); }
   entry.snapshot = null;
   if (entry.retry) entry.retry.style.display = "none";
-  status("已贴回。");
+  status(result && result.selectionWarning ? "已贴回；原选区未恢复，请重新框选。" : "已贴回。",!!(result && result.selectionWarning));
 }
 function cvKey() {
   const key = $("cvKey").value.trim();
@@ -442,7 +456,7 @@ async function resumeUpscale() {
       if (next) {
         const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
         upscaleTask = null;
-        if (entry.snapshot) await pastePending(entry);
+        if (entry.snapshot) { try { await pastePending(entry); } finally { await previewResult(entry); } }
         else status("超清完成。");
         return;
       }
@@ -468,7 +482,7 @@ async function editSelection() {
   try { next = await core.generate(apiKey, body); }
   finally { clearInterval(timer); }
   const entry = await showResult(next, "图像编辑", snapshot, Date.now()-started, userPrompt, "edit");
-  if(snapshot) await pastePending(entry);
+  if(snapshot) { try { await pastePending(entry); } finally { await previewResult(entry); } }
   else status("编辑完成。");
 }
 async function importImage(entry, asNewDocument) {
@@ -504,9 +518,13 @@ async function chooseAdvancedSource(bytes, name, snapshot=null) {
   const file = await writeTemp(bytes, type);
   const previous = advancedSource;
   advancedSource = {file, type, name, snapshot};
+  inpaintStrokes=[];
+  activeStroke=null;
+  clearMaskMarks();
+  $("inpaintMaskName").textContent="尚未绘制蒙版";
   $("advancedSourceName").textContent = name;
-  try { $("advancedSourcePreview").src = "data:image/jpeg;base64," + await imageFiles.jpeg(file,240,160000,false); $("advancedSourcePreview").style.display = "block"; }
-  catch (_) { $("advancedSourcePreview").style.display = "none"; }
+  try { $("advancedSourcePreview").src = "data:image/jpeg;base64," + await imageFiles.jpeg(file,320,220000,false); $("advancedMaskStage").style.display = "inline-block"; }
+  catch (_) { $("advancedMaskStage").style.display = "none"; }
   if (previous) { try { await previous.file.delete(); } catch (_) {} }
 }
 async function advancedSelection() {
@@ -529,19 +547,100 @@ async function advancedPaste() {
   await chooseAdvancedSource(bytes, "粘贴图片");
   status("已从剪贴板选择图片。");
 }
+function clearMaskMarks() {
+  const host=$("advancedMaskOverlay");
+  while(host.firstChild)host.removeChild(host.firstChild);
+}
+function drawMaskPoint(point,size) {
+  const host=$("advancedMaskOverlay"),rect=host.getBoundingClientRect();
+  if(!rect.width||!rect.height)return;
+  const diameter=Math.max(3,Math.min(rect.width,rect.height)*size/100);
+  const mark=document.createElement("span");
+  mark.className="paintMark";
+  mark.style.width=diameter+"px";mark.style.height=diameter+"px";
+  mark.style.left=(point.x*rect.width-diameter/2)+"px";
+  mark.style.top=(point.y*rect.height-diameter/2)+"px";
+  host.appendChild(mark);
+}
+function renderMaskMarks() {
+  clearMaskMarks();
+  for(const stroke of inpaintStrokes)for(const point of stroke.points)drawMaskPoint(point,stroke.size);
+}
+function maskPointerPoint(event) {
+  const rect=$("advancedMaskOverlay").getBoundingClientRect();
+  if(!rect.width||!rect.height)return null;
+  return maskEditor.point((event.clientX-rect.left)/rect.width,(event.clientY-rect.top)/rect.height);
+}
+function paintMask(event) {
+  if(!activeStroke)return;
+  const point=maskPointerPoint(event);
+  if(!point)return;
+  const previous=activeStroke.points[activeStroke.points.length-1];
+  const rect=$("advancedMaskOverlay").getBoundingClientRect();
+  const steps=previous?Math.max(1,Math.ceil(Math.hypot((point.x-previous.x)*rect.width,(point.y-previous.y)*rect.height)/Math.max(2,Math.min(rect.width,rect.height)*activeStroke.size/400))):1;
+  for(let i=1;i<=steps;i++) {
+    const next=previous?{x:previous.x+(point.x-previous.x)*i/steps,y:previous.y+(point.y-previous.y)*i/steps}:point;
+    activeStroke.points.push(next);
+    drawMaskPoint(next,activeStroke.size);
+  }
+  $("inpaintMaskName").textContent="已绘制 "+inpaintStrokes.length+" 笔";
+}
+function renderLoraNames() {
+  const host=$("inpaintLoraList");
+  while(host.firstChild)host.removeChild(host.firstChild);
+  for(const name of loraNames) {
+    const item=document.createElement("button");
+    item.className=$("inpaintLoraName").value===name?"active":"";
+    item.textContent=name;
+    item.title=name;
+    item.disabled=busy;
+    item.addEventListener("click",()=>{ if(busy)return; $("inpaintLoraName").value=name;renderLoraNames(); });
+    host.appendChild(item);
+  }
+}
+function saveLoraName() {
+  const name=lora.name($("inpaintLoraName").value);
+  loraNames=lora.save(window.localStorage,[...loraNames,name]);
+  $("inpaintLoraName").value=name;
+  renderLoraNames();
+  status("LoRA 名称已保存在此电脑。");
+}
+function removeLoraName() {
+  const name=lora.name($("inpaintLoraName").value);
+  if(name===lora.DEFAULT)throw new Error("默认 LoRA 不可删除。");
+  loraNames=lora.save(window.localStorage,loraNames.filter(item=>item!==name));
+  $("inpaintLoraName").value=lora.DEFAULT;
+  renderLoraNames();
+  status("已删除该 LoRA 名称。");
+}
 async function startRunninghub() {
   if (!advancedApp) throw new Error("请先选择高级应用。");
   if (!advancedSource) throw new Error("请先使用选区、上传或粘贴图片。");
   if (runninghubTask) throw new Error("已有任务待完成，可继续查询原任务。");
+  if(advancedApp.id==="inpaint") {
+    if(!inpaintStrokes.length)throw new Error("请先在图片上涂抹需要重绘的区域。");
+    if(!String($("inpaintPrompt").value||"").trim())throw new Error("请填写局部重绘提示词。");
+    const denoise=Number($("inpaintDenoise").value);
+    if(!Number.isFinite(denoise)||denoise<.05||denoise>1)throw new Error("降噪强度应在 0.05 至 1 之间。");
+    if($("inpaintUseLora").checked)lora.name($("inpaintLoraName").value);
+  }
   const apiKey = runninghub.key($("rhKey").value);
   const snapshot = advancedSource.snapshot ? validSnapshot(advancedSource,Number($("advancedBlendPercent").value)) : null;
+  if(snapshot&&advancedApp.id==="inpaint") snapshot.paintStrokes=inpaintStrokes.map(stroke=>({size:stroke.size,points:stroke.points.map(point=>({...point}))}));
   const bytes = new Uint8Array(await advancedSource.file.read({format:storage.formats.binary}));
   const startedAt = Date.now();
   status("正在上传图片到 RunningHub…");
   const fileName = await runninghub.upload(apiKey, bytes, advancedSource.type);
+  let inpaintOptions=null;
+  if(advancedApp.id==="inpaint") {
+    status("正在生成并上传局部重绘蒙版…");
+    const maskBytes=maskEditor.encode(bytes,inpaintStrokes);
+    if(maskBytes.length>30*1024*1024)throw new Error("蒙版超过 30MB，请缩小输入图像。");
+    inpaintOptions={maskFileName:await runninghub.upload(apiKey,maskBytes,"png"),prompt:String($("inpaintPrompt").value||"").trim(),denoise:Number($("inpaintDenoise").value),loraName:$("inpaintLoraName").value,useLora:!!$("inpaintUseLora").checked};
+  }
   status("正在提交" + advancedApp.action + "任务…");
-  const taskId = await runninghub.submit(apiKey, advancedApp.id, fileName);
-  runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt};
+  const taskId = await runninghub.submit(apiKey, advancedApp.id, fileName, inpaintOptions);
+  runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt,prompt:inpaintOptions?inpaintOptions.prompt:""};
   await resumeRunninghub();
 }
 async function resumeRunninghub() {
@@ -559,9 +658,9 @@ async function resumeRunninghub() {
       catch (error) { if(control.cancelled)return; if (error.terminal) runninghubTask=null; throw error; }
       if (control.cancelled) return;
       if (next) {
-        const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
+        const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,task.prompt||"",task.appId);
         runninghubTask=null;
-        if (entry.snapshot) await pastePending(entry);
+        if (entry.snapshot) { try { await pastePending(entry); } finally { await previewResult(entry); } }
         else status(task.label + "完成，可置入当前文档。");
         return;
       }
@@ -590,6 +689,9 @@ async function init() {
       $("rhKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
     } catch (_) {}
     renderAdvancedApps();
+    loraNames=lora.load(window.localStorage);
+    $("inpaintLoraName").value=lora.DEFAULT;
+    renderLoraNames();
     drawAdvancedCrown();
     toggleAccount(!$("apiKey").value);
     $("toggleAccount").addEventListener("click", () => toggleAccount(!accountOpen));
@@ -602,6 +704,21 @@ async function init() {
     $("advancedSelection").addEventListener("click", () => guarded(advancedSelection));
     $("advancedUpload").addEventListener("click", () => guarded(advancedUpload));
     $("advancedPaste").addEventListener("click", () => guarded(advancedPaste));
+    $("inpaintSaveLora").addEventListener("click",()=>guarded(saveLoraName));
+    $("inpaintRemoveLora").addEventListener("click",()=>guarded(removeLoraName));
+    $("inpaintLoraName").addEventListener("input",renderLoraNames);
+    $("inpaintUndo").addEventListener("click",()=>{if(busy||!inpaintStrokes.length)return;inpaintStrokes.pop();renderMaskMarks();$("inpaintMaskName").textContent=inpaintStrokes.length?"已绘制 "+inpaintStrokes.length+" 笔":"尚未绘制蒙版";});
+    $("inpaintClear").addEventListener("click",()=>{if(busy)return;inpaintStrokes=[];renderMaskMarks();$("inpaintMaskName").textContent="尚未绘制蒙版";});
+    $("advancedMaskOverlay").addEventListener("pointerdown",event=>{
+      if(busy||!advancedSource||!advancedApp||advancedApp.id!=="inpaint")return;
+      activeStroke={size:Number($("inpaintBrush").value),points:[]};
+      inpaintStrokes.push(activeStroke);
+      if(event.target.setPointerCapture)event.target.setPointerCapture(event.pointerId);
+      paintMask(event);
+    });
+    $("advancedMaskOverlay").addEventListener("pointermove",event=>paintMask(event));
+    $("advancedMaskOverlay").addEventListener("pointerup",()=>{activeStroke=null;});
+    $("advancedMaskOverlay").addEventListener("pointercancel",()=>{activeStroke=null;});
     $("advancedRun").addEventListener("click", () => guarded(startRunninghub));
     $("advancedResume").addEventListener("click", () => guarded(resumeRunninghub));
     $("advancedDiscard").addEventListener("click", () => { if (pausePoll("runninghub")) return; if (busy) return; runninghubTask=null;setBusy(false);status("已放弃任务记录；服务端任务仍可能执行和计费。"); });

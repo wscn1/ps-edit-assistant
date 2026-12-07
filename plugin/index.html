@@ -44,9 +44,24 @@
         <div class="hint">选择一张图片作为输入，结果可置入当前文档。</div>
         <div class="advancedSources"><button id="advancedSelection">使用画布选区</button><button id="advancedUpload">上传图片</button><button id="advancedPaste">粘贴图片</button></div>
         <div id="advancedSourceName" class="hint">尚未选择图片</div>
-        <img id="advancedSourcePreview" class="advancedSourcePreview" alt="当前输入图片" style="display:none">
+        <div id="advancedMaskStage" class="advancedMaskStage" style="display:none"><img id="advancedSourcePreview" class="advancedSourcePreview" alt="当前输入图片"><div id="advancedMaskOverlay" class="advancedMaskOverlay" aria-label="局部重绘画笔区域"></div></div>
       </div>
-      <div class="group"><sp-slider id="advancedBlendPercent" min="0" max="70" step="5" value="20" value-label="%"><sp-label slot="label">贴回边缘过渡</sp-label></sp-slider></div>
+      <div id="inpaintOptions" class="group" style="display:none">
+        <label for="inpaintPrompt">重绘提示词</label>
+        <sp-textarea id="inpaintPrompt" placeholder="描述需要修改的内容"></sp-textarea>
+        <sp-slider id="inpaintDenoise" min="0.05" max="1" step="0.05" value="0.4"><sp-label slot="label">降噪强度</sp-label></sp-slider>
+        <div class="sectionHeading"><div class="sectionTitle">重绘蒙版</div><div class="hint">涂黑处修改</div></div>
+        <sp-slider id="inpaintBrush" min="1" max="30" step="1" value="8"><sp-label slot="label">画笔大小</sp-label></sp-slider>
+        <div class="advancedSources"><button id="inpaintUndo">撤销笔画</button><button id="inpaintClear">清空笔画</button></div>
+        <div id="inpaintMaskName" class="hint">尚未绘制蒙版</div>
+        <sp-checkbox id="inpaintUseLora" checked>使用 LoRA</sp-checkbox>
+        <div class="fieldLabel">LoRA 文件名</div>
+        <sp-textfield id="inpaintLoraName" aria-label="LoRA 文件名" placeholder="模型文件名.safetensors"></sp-textfield>
+        <div class="advancedSources"><button id="inpaintSaveLora">保存名称</button><button id="inpaintRemoveLora">删除所选名称</button></div>
+        <div id="inpaintLoraList" class="loraList"></div>
+        <div class="hint">自定义名称需对应 RunningHub 工作流环境中可用的模型。</div>
+      </div>
+      <div class="group"><sp-slider id="advancedBlendPercent" min="0" max="70" step="5" value="20" value-label="%"><sp-label id="advancedBlendLabel" slot="label">贴回边缘过渡</sp-label></sp-slider></div>
       <button id="advancedRun" class="primary wide">开始放大降噪</button>
       <button id="advancedResume" class="wide" style="display:none">继续查询任务</button>
       <button id="advancedDiscard" class="wide" style="display:none">停止查询</button>
@@ -61,5 +76,5 @@
     <span id="updateMessage"></span>
     <button id="openRelease" class="small">查看更新与安装</button>
   </div>
-  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.5</span></div>
+  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.10</span></div>
 </div></div><script src="main.js"></script></body></html>

@@ -28,6 +28,12 @@ button.wide{display:block;width:100%;margin:6px 0;}
 .advancedSources button{flex:1 1 44%;min-width:0;}
 #advancedSourceName{overflow-wrap:anywhere;}
 .advancedSourcePreview{display:block;max-width:100%;max-height:160px;object-fit:contain;margin:8px 0;border:1px solid var(--uxp-host-border-color);border-radius:3px;}
+.advancedMaskStage{display:inline-block;position:relative;max-width:100%;margin:8px 0;}
+.advancedMaskStage .advancedSourcePreview{display:block;max-width:100%;max-height:320px;margin:0;}
+.advancedMaskOverlay{position:absolute;top:0;right:0;bottom:0;left:0;touch-action:none;cursor:crosshair;overflow:hidden;}
+.advancedMaskOverlay .paintMark{position:absolute;display:block;background:rgba(235,65,65,.55);border-radius:50%;pointer-events:none;}
+.loraList{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;}
+.loraList button{max-width:100%;overflow:hidden;text-overflow:ellipsis;}
 .row button{margin:4px 4px 0 0;}
 #accountPanel{width:100%;min-width:0;}
 .accountField{display:block;width:100%;min-width:0;margin:0 0 10px;}

@@ -1,3 +1,35 @@
+## v0.8.10 发布验证
+
+用户的 0.8.9 本机截图把贴回错误定位在“恢复原选区”。对 Photoshop 的 Bounds 宿主对象改为显式读取 left/top/right/bottom，避免对象展开未复制非枚举属性。恢复选区仍失败时，保留已置入的智能对象并提示重新框选，不再撤销整次贴回。`npm run check` 与 `npm test` 通过（76 项），包含非枚举 Bounds 与恢复选区失败的回归用例。本地 CCX SHA-256：`2324a2db1c60f810c56b9bbddc6dcf86d470bdf333e70cc1e1ba49ee82a35653`。Adobe UPIA 返回 `Installation Successful ... for all users`，并确认系统插件目录内的 0.8.10 清单与修复。运行中的 Photoshop 需保存文档后重启；实际贴回仍待用户实测。
+
+---
+
+## v0.8.9 本地测试候选（尚未发布）
+
+针对局部重绘结果已显示而贴回仍报“Photoshop 未提供错误详情”，让贴回先于预览的临时文档操作，避免连续模态操作竞争；模态入口等待上限改为 10 秒，并把入口/退出错误归入贴回阶段。贴回提交后清理图像数据或恢复活动文档即使失败，也不会错误提示用户重试并造成重复贴入。新增提交后清理、模态占用和贴回/预览顺序测试。`npm run check` 与 `npm test` 通过（75 项）。本地 CCX SHA-256：`43af908c486577f173af8fcb4245c0ab9cda78f685daf62e5f84e9d75fee4bb0`。Adobe UPIA 返回 `Installation Successful ... for all users`，并确认系统插件目录内的 0.8.9 清单与贴回模块。运行中的 Photoshop 需保存文档后重启；实际贴回仍待用户实测。未公开发布。
+
+---
+
+## v0.8.8 本地测试候选（尚未发布）
+
+局部重绘提交时的黑白蒙版现在由插件直接编码为灰度 PNG，不再打开输入图或新建临时 Photoshop 蒙版文档。选区快照和结果贴回仍需使用 Photoshop 文档 API；提交阶段本身不应再引起工作区切换。PNG 与 JPEG 输入尺寸解析、蒙版内容和 PNG 解码已纳入测试。`npm run check` 与 `npm test` 通过（72 项）。本地 CCX SHA-256：`3407eb7ce419c3f61a6ca33a14f779d27e8d27a5e4eb1ca9a00f0f83a71a6da2`。Adobe UPIA 返回 `Installation Successful ... for all users`，并确认系统插件目录内的 0.8.8 编码模块。运行中的 Photoshop 需保存文档后重启；实际提交流程仍待用户实测。未公开发布。
+
+---
+
+## v0.8.7 本地测试候选（尚未发布）
+
+局部重绘贴回的画笔蒙版改为始终分块写入，避免在 Photoshop Imaging API 中构造整幅蒙版。贴回失败提示会标明失败阶段和可用的 Photoshop 错误码；回滚失败也会显示提醒，生成结果仍保留以供重试。插件内预览涂抹不会改变原 Photoshop 文档的历史状态。`npm run check` 与 `npm test` 通过（71 项）。本地 CCX SHA-256：`2f47fa806dac1ff807f10dfd8f3b40d22d9852988f5f2376d9e467a7f24b18d9`。Adobe UPIA 返回 `Installation Successful ... for all users`，并确认系统插件目录含 0.8.7。运行中的 Photoshop 需保存文档后重启；实际贴回结果仍待用户实测。未公开发布。
+
+---
+
+## v0.8.6 本地测试候选（尚未发布）
+
+新增 FLUX 局部重绘工作流：选区/上传/粘贴输入、画笔黑白蒙版、提示词、降噪强度、可关闭的默认 LoRA 和本机保存的自定义 LoRA 文件名。选区贴回使用与画笔对应的 Photoshop 图层蒙版。节点映射为源图 `36.image`、蒙版 `22.image`、提示词 `13.text`、降噪 `34.value`、LoRA `12.lora_name`、开关 `26.select`、输出 `5`。未读取用户 API Key，未进行付费 API 调用；工作流黑白蒙版方向和 Photoshop 宿主画笔交互仍待用户本机实测。
+
+`npm run check` 与 `npm test` 通过（70 项）。本地 CCX SHA-256：`f9209cef943f0c016c3ce5ef3f094488e7465d34662e843fdc735d663b393106`。Photoshop 2026 可执行文件版本为 27.1。Adobe UPIA 在受限环境首次运行时报告临时目录异常但退出码为 0；随后以正常权限重新安装，输出 `Installation Successful ... for all users`，并核对系统插件目录内的 0.8.6 清单、LoRA 与蒙版模块。安装脚本已改为要求明确的成功输出，避免此类误报。运行中的 Photoshop 尚需保存文档后重启才能加载新版。未公开发布。
+
+---
+
 ## v0.8.5 本地测试候选（尚未发布）
 
 用户在已安装的 0.8.4 面板中仍看到更新按钮。核对 `C:\Program Files\Common Files\Adobe\UXP\Plugins\External\ark-canvas-7e942a61_0.8.4\index.html`，确认 UPIA 同版本再次安装没有替换原文件。改为递增版本 0.8.5 后，UPIA `/list all` 显示 Photoshop 2026 当前启用 `PS编辑助手 0.8.5`；0.8.5 安装目录的 HTML 含 `versionTrigger` 且不含 `checkUpdate`。仍需保存 Photoshop 文档并重启，才能让运行中的面板加载新版代码。

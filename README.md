@@ -1,22 +1,24 @@
 # PS编辑助手
 
-当前工作分支为尚未公开发布的 v0.8.5 本地测试版；最新公开版仍为 [v0.8.2](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2)。本地测试包见 [`dist/PS-Edit-Assistant-0.8.5.ccx`](dist/PS-Edit-Assistant-0.8.5.ccx)，验证记录见 [VALIDATION.md](VALIDATION.md)。
+最新公开版为 [v0.8.10](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.10)。下载 [`PS-Edit-Assistant-0.8.10.ccx`](dist/PS-Edit-Assistant-0.8.10.ccx)，安装方式见 [INSTALL.md](INSTALL.md)，验证记录见 [VALIDATION.md](VALIDATION.md)。
 
-Photoshop 2024（25.2）及以上 UXP 插件。图像生成与编辑固定 Seedream 5.5（doubao-seedream-5-5-261028）和 2K，两种模式均可选透明背景；智能超清单独支持 4K / 8K。可选 RunningHub 高级应用包含 Kandinsky、Z-Image 和 FLUX，与智能超清独立。
+Photoshop 2024（25.2）及以上 UXP 插件。图像生成与编辑固定 Seedream 5.5（doubao-seedream-5-5-261028）和 2K，两种模式均可选透明背景；智能超清单独支持 4K / 8K。可选 RunningHub 高级应用包含 Kandinsky、Z-Image、FLUX 放大与 FLUX 局部重绘，与智能超清独立。
 
 ## 安装及升级
 
-面板底部不显示更新按钮；在 3 秒内连续点击版本号 5 次，可查询本项目 GitHub 的最新正式 Release。发现更高版本时可打开对应发布页，下载新版 CCX 或参考 [安装说明](INSTALL.md) 使用终端脚本更新。Adobe 会在打开浏览器前要求用户同意。插件不会在 Photoshop 内静默执行安装器或关闭文档；更新后请保存文档并手动重启 Photoshop。尚未公开的本地测试版不会作为 GitHub 更新提供。
+面板底部不显示更新按钮；在 3 秒内连续点击版本号 5 次，可查询本项目 GitHub 的最新正式 Release。发现更高版本时可打开对应发布页，下载新版 CCX 或参考 [安装说明](INSTALL.md) 使用终端脚本更新。Adobe 会在打开浏览器前要求用户同意。插件不会在 Photoshop 内静默执行安装器或关闭文档；更新后请保存文档并手动重启 Photoshop。
 
-v0.8.2 将智能超清的参考图选择收进单行卡片，点击缩略图或图名即可切换；高级入口改为透明容器内绘制的皇冠。插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
+插件 ID 延续 ark-canvas-7e942a61，读取原有方舟密钥。保存正在编辑的文档后重启 Photoshop，在「增效工具」中打开「PS编辑助手」。
 
-分发包位于 [`dist/PS-Edit-Assistant-0.8.2.ccx`](dist/PS-Edit-Assistant-0.8.2.ccx)，也可从 [v0.8.2 Release](https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.2) 下载。可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；无 UPIA 的 Mac 可尝试自动查找 UXP 目录的备用脚本。完整安装方法见 [INSTALL.md](INSTALL.md)。
+可由 agent 调用 Adobe UPIA 命令行安装，也可双击 CCX 走 Creative Cloud 图形安装；无 UPIA 的 Mac 可尝试自动查找 UXP 目录的备用脚本。完整安装方法见 [INSTALL.md](INSTALL.md)。
 
 ## 可选高级应用
 
 标题旁的小皇冠打开高级应用列表。Kandinsky 放大降噪、Z-Image 去伪存真与 FLUX 提质增速高清放大均可使用画布选区、上传图片或粘贴图片作为单张输入。其 RunningHub API Key 单独保存在 Adobe SecureStorage；不填写仍可正常使用所有标准功能。插件上传图片、提交所选应用任务，查询同一任务 ID，下载最终保存节点的图片到本机临时文件并加入结果历史。选区来源自动作为智能对象贴回；上传或粘贴来源由用户在结果卡片中点击「置入」。结果卡片支持保存、新文档与删除。界面不承诺输出尺寸。
 
-这些应用与火山视觉服务「智能超清」使用不同的 Key、接口和任务状态；高级应用结果卡片不显示「超清」快捷按钮。局部重绘尚未接入，后续可向 `plugin/runninghub.js` 的应用列表添加映射。
+FLUX 局部重绘使用工作流 `2129751681347973122`。在输入图预览上涂抹需要修改的区域，插件生成黑色修改、白色保留的 PNG 蒙版；可输入提示词、调整 0.05–1 的降噪强度（默认 0.40）、关闭 LoRA 或选用默认及本机保存的 LoRA 文件名。自定义名称必须对应 RunningHub 工作流运行环境中的现有 `.safetensors` 文件；保存名称不会上传模型文件。选区来源的结果以智能对象贴回，并以笔画生成的蒙版限制显示范围；上传或粘贴来源仍可在结果卡片中手动置入。
+
+这些应用与火山视觉服务「智能超清」使用不同的 Key、接口和任务状态；高级应用结果卡片不显示「超清」快捷按钮。
 
 如网络中断，点击「继续查询任务」沿用原任务 ID，不重复提交；停止查询不会取消服务端任务。结果 URL 是临时链接，插件会在返回后立刻下载，历史仍只保留在本次 Photoshop 会话内。网络权限新增 RunningHub API 及其图片结果域名；Key 只送往 RunningHub API，不送往结果图片地址。部分旧版 Photoshop 不支持所用 multipart `FormData`，因此本机源码最低版本为 25.2。
 

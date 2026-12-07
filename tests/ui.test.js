@@ -6,22 +6,23 @@ const core = require("../plugin/core.js");
 const config = require("../plugin/config.js");
 const html = fs.readFileSync(require.resolve("../plugin/index.html"),"utf8");
 function fixture() {
-  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{top:0,bottom:20};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c){this.children.unshift(c);},get firstChild(){return this.children[0]||null;}};}
+  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{left:0,top:0,right:200,bottom:200,width:200,height:200};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c){this.children.unshift(c);},get firstChild(){return this.children[0]||null;}};}
   const nodes={}; for(const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=node();
-  nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;
+  nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;nodes.inpaintDenoise.value=.4;nodes.inpaintBrush.value=8;nodes.inpaintUseLora.checked=true;
   let crownDrawn=false,updateChecks=0;
   nodes.advancedCrown.getContext=()=>({scale(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){crownDrawn=true;},fillRect(){}});
-  let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null,holdQuery=null;const captures=[],pastePercents=[];
+  let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null,holdQuery=null;const captures=[],pastePercents=[],events=[];
   const files=[],saved=[],uploads=[],secrets=new Map([["ark-api-key","key"],["cv-upscale-api-key","key"],["runninghub-api-key","key"]]);let clip={"text/plain":"text"},nativePasteBytes=null;
   const modules={
     uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getFileForOpening(options){return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(name){if(!secrets.has(name))throw new Error("missing");return new Uint8Array(Array.from(secrets.get(name)).map(c=>c.charCodeAt(0)));},async setItem(name,value){secrets.set(name,value);},async removeItem(name){secrets.delete(name);}}},entrypoints:{setup(v){setup=v;}},shell:{async openExternal(){return "";}}},
     photoshop:{app:{documents:[{id:1}],activeDocument:{selection:{bounds:null}}}},"./core.js":{...core,async generate(key,body){assert.equal(key,"key");request=body;return {bytes:new Uint8Array([++count]),type:"png",size:"2048x2048"};}},
-    "./polling.js":require("../plugin/polling.js"),"./config.js":config,"./updates.js":{async checkLatest(){updateChecks++;return {available:true,version:"0.8.6",url:"https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.6"};}},"./manifest.json":require("../plugin/manifest.json"),"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){pasted++;pastePercents.push(snapshot.percent);}},
-    "./clipboard.js":require("../plugin/clipboard.js"),"./image-files.js":{INPUT_EXTENSIONS:["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"],async readInput(file){return new Uint8Array(await file.read());},async jpeg(file){return "preview-"+file.bytes[0];},async pasteClipboard(){if(!nativePasteBytes)throw new Error("no image");return{async read(){return nativePasteBytes;},async delete(){}};}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(holdQuery)return await holdQuery.promise;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}},
-    "./runninghub.js":{APPS:{kandinsky:{id:"kandinsky",name:"Kandinsky 放大降噪",action:"放大降噪"},zimage:{id:"zimage",name:"Z-Image 去伪存真",action:"高清洗图"},flux:{id:"flux",name:"FLUX 提质增速高清放大",action:"高清放大"}},app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name){advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(){return{bytes:new Uint8Array([98]),type:"png"};}}
+    "./polling.js":require("../plugin/polling.js"),"./config.js":config,"./updates.js":{async checkLatest(){updateChecks++;return {available:true,version:"0.8.6",url:"https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.6"};}},"./manifest.json":require("../plugin/manifest.json"),"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){events.push("paste");pasted++;pastePercents.push(snapshot.percent);}},
+    "./clipboard.js":require("../plugin/clipboard.js"),"./lora.js":require("../plugin/lora.js"),"./mask-editor.js":{point:require("../plugin/mask-editor.js").point,encode(){return new Uint8Array([137,80,78,71,13,10,26,10]);}},"./image-files.js":{INPUT_EXTENSIONS:["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"],async readInput(file){return new Uint8Array(await file.read());},async jpeg(file){events.push("preview");return "preview-"+file.bytes[0];},async pasteClipboard(){if(!nativePasteBytes)throw new Error("no image");return{async read(){return nativePasteBytes;},async delete(){}};}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(holdQuery)return await holdQuery.promise;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}},
+    "./runninghub.js":{APPS:{kandinsky:{id:"kandinsky",name:"Kandinsky 放大降噪",action:"放大降噪"},zimage:{id:"zimage",name:"Z-Image 去伪存真",action:"高清洗图"},flux:{id:"flux",name:"FLUX 提质增速高清放大",action:"高清放大"},inpaint:{id:"inpaint",name:"FLUX 局部重绘",action:"局部重绘"}},app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name){advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(){return{bytes:new Uint8Array([98]),type:"png"};}}
   };
-  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
-  return{nodes,files,saved,uploads,captures,pastePercents,crownDrawn:()=>crownDrawn,updateChecks:()=>updateChecks,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
+  const preferences=new Map();
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},window:{localStorage:{getItem(key){return preferences.get(key)||null;},setItem(key,value){preferences.set(key,value);}}},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
+  return{nodes,files,saved,uploads,captures,pastePercents,events,crownDrawn:()=>crownDrawn,updateChecks:()=>updateChecks,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
 }
 async function gen(f){f.nodes.modeGenerate.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();}
 function action(card,name){return card.children.flatMap(c=>c.children||[]).find(c=>c.textContent===name).listeners.click();}
@@ -207,4 +208,27 @@ test("each new advanced workflow selects its own task while sharing the source c
   assert.equal(f.advancedSubmitted(),id);assert.match(f.nodes.history.children[0].children[0].textContent,new RegExp(label));
   assert.equal(f.counts().pasted,0);
  }
+});
+test("inpainting can save a custom LoRA name, paint a mask and retain the prompt",async()=>{
+ const f=fixture();await f.show();f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[3].listeners.click();
+ upload(f,"input.jpg");await f.nodes.advancedUpload.listeners.click();
+ f.nodes.inpaintLoraName.value="My repair.safetensors";
+ await f.nodes.inpaintSaveLora.listeners.click();
+ assert.equal(f.nodes.inpaintLoraList.children.length,2);
+ f.nodes.inpaintPrompt.value="修复车灯";
+ f.nodes.advancedMaskOverlay.listeners.pointerdown({clientX:100,clientY:100,pointerId:1,target:f.nodes.advancedMaskOverlay});
+ f.nodes.advancedMaskOverlay.listeners.pointerup();
+ await f.nodes.advancedRun.listeners.click();
+ assert.equal(f.advancedSubmitted(),"inpaint");
+ assert.equal(f.nodes.history.children.length,1);
+ assert.equal(f.nodes.history.children[0].children[1].textContent,"修复车灯");
+});
+test("selection inpainting pastes before opening the result preview",async()=>{
+ const f=fixture();await f.show();f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[3].listeners.click();
+ await f.nodes.advancedSelection.listeners.click();
+ f.nodes.inpaintPrompt.value="修复车灯";
+ f.nodes.advancedMaskOverlay.listeners.pointerdown({clientX:100,clientY:100,pointerId:1,target:f.nodes.advancedMaskOverlay});
+ f.nodes.advancedMaskOverlay.listeners.pointerup();
+ await f.nodes.advancedRun.listeners.click();
+ assert.deepEqual(f.events.slice(-2),["paste","preview"]);
 });

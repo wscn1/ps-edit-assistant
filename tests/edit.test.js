@@ -55,18 +55,18 @@ test("paste protects original document identity, canvas and history", () => {
 });
 function hostFixture(failMask=false) {
   const calls=[];
-  const data={dispose(){calls.push("dispose");}};
+  const data={dispose(){calls.push("dispose");if(failMask==="dispose")throw undefined;}};
   const layer={id:7,kind:"smart",boundsNoEffects:{left:10,top:20,right:2010,bottom:1620},async scale(w,h){calls.push(["scale",w,h]);this.boundsNoEffects={left:10,top:20,right:110,bottom:100};},async translate(x,y){calls.push(["translate",x,y]);}};
-  const doc={id:1,width:400,height:300,activeHistoryState:{id:4},selection:{bounds:{left:30,top:40},async deselect(){calls.push("deselect");},async selectRectangle(bounds,mode,feather){calls.push(["nativeSelection",bounds,mode,feather]);}},layers:[layer],activeLayers:[layer]};
+  const doc={id:1,width:400,height:300,activeHistoryState:{id:4},selection:{bounds:{left:30,top:40},async deselect(){calls.push("deselect");},async selectRectangle(bounds,mode,feather){calls.push(["nativeSelection",bounds,mode,feather]);if(failMask==="restore")throw undefined;}},layers:[layer],activeLayers:[layer]};
   const source={id:2,width:2000,height:1600,layers:[{boundsNoEffects:{left:0,top:0,right:2000,bottom:1600}}],closeWithoutSaving(){calls.push("sourceClose");}};
   const ctx={hostControl:{async registerAutoCloseDocument(){},async suspendHistory(){calls.push("suspend");return 5;},async resumeHistory(id,commit){calls.push(["resume",id,commit]);}}};
-  const ps={app:{documents:[doc],activeDocument:doc,async open(){return source;}},core:{async executeAsModal(fn){await fn(ctx);}},constants:{LayerKind:{SMARTOBJECT:"smart"},AnchorPosition:{TOPLEFT:"topLeft"},SelectionType:{REPLACE:"replace"}},action:{async batchPlay(items){calls.push([items[0]._obj,items[0]]);return [{}];}},imaging:{
+  const ps={app:{documents:[doc],activeDocument:doc,async open(){return source;}},core:{async executeAsModal(fn){if(failMask==="modal")throw {number:9};await fn(ctx);}},constants:{LayerKind:{SMARTOBJECT:"smart"},AnchorPosition:{TOPLEFT:"topLeft"},SelectionType:{REPLACE:"replace"}},action:{async batchPlay(items){calls.push([items[0]._obj,items[0]]);return [{}];}},imaging:{
     async getSelection(){return {imageData:data,sourceBounds:{left:30,top:40}};},
     async putSelection(o){calls.push(["selection",o.targetBounds]);},
     async createImageDataFromBuffer(bytes,o){calls.push(["maskBytes",bytes.length]);assert.equal(o.components,1);return data;},
-    async putLayerMask(o){calls.push(["mask",o.targetBounds]);if(failMask)throw new Error("mask failure");}
+    async putLayerMask(o){calls.push(["mask",o.targetBounds]);if(failMask===true||failMask==="opaque")throw failMask === "opaque" ? {number:1234} : new Error("mask failure");}
   }};
-  const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{localFileSystem:{createSessionToken(){return "original-file";}}}};if(name==="./edit-core.js")return logic;throw new Error(name);}};
+  const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{localFileSystem:{createSessionToken(){return "original-file";}}}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");throw new Error(name);}};
   vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
   return {edit:sandbox.module.exports,calls,doc,snapshot:{documentID:1,documentWidth:400,documentHeight:300,historyID:4,width:100,height:80,percent:20,bounds:{left:30,top:40}}};
 }
@@ -83,6 +83,26 @@ test("mask failure rolls back smart object instead of leaving an unmasked overla
   const f=hostFixture(true);await assert.rejects(f.edit.paste({},f.snapshot),/mask failure/);
   assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===false));
   assert.ok(f.calls.includes("dispose"));
+});
+test("painted mask writes bounded rows and reports opaque Photoshop failures with a stage",async()=>{
+  const f=hostFixture();f.snapshot.paintStrokes=[{size:10,points:[{x:.5,y:.5}]}];
+  await f.edit.paste({},f.snapshot);
+  assert.ok(f.calls.some(x=>Array.isArray(x)&&x[0]==="make"&&x[1].using._value==="hideAll"));
+  assert.ok(f.calls.some(x=>Array.isArray(x)&&x[0]==="maskBytes"));
+  const failed=hostFixture("opaque");failed.snapshot.paintStrokes=f.snapshot.paintStrokes;
+  await assert.rejects(failed.edit.paste({},failed.snapshot),/写入蒙版第 1–80 行失败：Photoshop 错误码 1234/);
+  assert.ok(failed.calls.some(x=>x[0]==="resume"&&x[2]===false));
+});
+test("cleanup after a committed paste cannot trigger a duplicate retry",async()=>{
+  const f=hostFixture("dispose");
+  await f.edit.paste({},f.snapshot);
+  assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===true));
+  assert.ok(!f.calls.some(x=>x[0]==="resume"&&x[2]===false));
+});
+test("modal contention is reported before a paste begins",async()=>{
+  const f=hostFixture("modal");
+  await assert.rejects(f.edit.paste({},f.snapshot),/进入 Photoshop 贴回操作失败：Photoshop 正在执行其他操作/);
+  assert.ok(!f.calls.some(x=>x[0]==="placeEvent"));
 });
 test("transparent source uses its full canvas frame instead of stretching visible pixels",()=>{
   const fit=logic.placement({width:2000,height:1000},{left:500,top:100,right:1500,bottom:900},{left:10,top:20,right:1010,bottom:820},{bounds:{left:300,top:400},width:1000,height:500});
@@ -101,10 +121,18 @@ test("large selection writes the exact transition in bounded mask tiles",async()
 });
 test("solid rectangular selection is restored without copying a full-size selection buffer",async()=>{
   const f=hostFixture();f.doc.selection.solid=true;
-  f.doc.selection.bounds={left:30,top:40,right:130,bottom:120};
+  f.doc.selection.bounds=Object.defineProperties({},Object.fromEntries(Object.entries({left:30,top:40,right:130,bottom:120}).map(([key,value])=>[key,{value,enumerable:false}])));
   await f.edit.paste({},f.snapshot);
-  assert.ok(f.calls.some(x=>Array.isArray(x)&&x[0]==="nativeSelection"&&x[2]==="replace"));
+  assert.ok(f.calls.some(x=>Array.isArray(x)&&x[0]==="nativeSelection"&&x[2]==="replace"&&x[1].left===30&&x[1].right===130));
   assert.ok(!f.calls.some(x=>Array.isArray(x)&&x[0]==="selection"));
+});
+test("a failed selection restore preserves the committed smart object and reports a warning",async()=>{
+  const f=hostFixture("restore");f.doc.selection.solid=true;
+  f.doc.selection.bounds={left:30,top:40,right:130,bottom:120};
+  const result=await f.edit.paste({},f.snapshot);
+  assert.equal(result.selectionWarning,true);
+  assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===true));
+  assert.ok(!f.calls.some(x=>x[0]==="resume"&&x[2]===false));
 });
 test("mask tile rows exactly match the full smooth transition",()=>{
  const full=logic.mask(120,80,35);
@@ -121,7 +149,7 @@ test("large selection snapshot uses Photoshop bicubic reduction at 3000px withou
  const copy={id:2,width:6000,height:4000,selection:{async deselect(){calls.push("deselect");}},async crop(bounds){calls.push(["crop",bounds]);},async resizeImage(w,h,res,method){calls.push(["resize",w,h,method]);},async flatten(){calls.push("flatten");},saveAs:{async jpg(entry,options){assert.equal(entry,file);assert.equal(options.quality,12);calls.push("jpg");}},closeWithoutSaving(){calls.push("close");}};
  const doc={id:1,width:8000,height:6000,mode:"rgb",activeHistoryState:{id:9},selection:{solid:true,bounds:{left:500,top:300,right:6500,bottom:4300}},async duplicate(name,merged){assert.equal(merged,true);calls.push("duplicate");return copy;}};
  const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"},ResampleMethod:{BICUBICSHARPER:"bicubicSharper"}},core:{async executeAsModal(fn){await fn({hostControl:{async registerAutoCloseDocument(id){assert.equal(id,2);}}});}}};
- const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{formats:{binary:"binary"},localFileSystem:{async getTemporaryFolder(){return{async createFile(){return file;}}}}}};if(name==="./edit-core.js")return logic;if(name==="./core.js")return core;throw new Error(name);}};
+ const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{formats:{binary:"binary"},localFileSystem:{async getTemporaryFolder(){return{async createFile(){return file;}}}}}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");if(name==="./core.js")return core;throw new Error(name);}};
  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
  const snap=await sandbox.module.exports.capture(20);
  assert.deepEqual(calls.find(x=>Array.isArray(x)&&x[0]==="resize"),["resize",3000,2000,"bicubicSharper"]);

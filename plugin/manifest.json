@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "ark-canvas-7e942a61",
   "name": "PS\u7f16\u8f91\u52a9\u624b",
-  "version": "0.8.5",
+  "version": "0.8.10",
   "main": "index.html",
   "host": {
     "app": "PS",

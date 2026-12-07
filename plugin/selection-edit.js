@@ -2,6 +2,7 @@
 const ps = require("photoshop");
 const { storage } = require("uxp");
 const logic = require("./edit-core.js");
+const maskEditor = require("./mask-editor.js");
 async function capture(percent) {
   let snapshot;
   await ps.core.executeAsModal(async context => {
@@ -40,12 +41,17 @@ async function capture(percent) {
   return snapshot;
 }
 async function paste(file, snapshot) {
+  let stage = "进入 Photoshop 贴回操作";
+  let selectionWarning = false;
+  try {
   await ps.core.executeAsModal(async context => {
+    stage = "核对原文档";
     const doc = Array.from(ps.app.documents).find(item => item.id === snapshot.documentID);
     logic.verifyTarget(doc, snapshot);
     let savedSelection, rectangularSelection, suspension, maskData;
     const previousDocument = ps.app.activeDocument;
     try {
+      stage = "打开生成结果";
       const source = await ps.app.open(file);
       let sourceCanvas;
       try {
@@ -54,14 +60,18 @@ async function paste(file, snapshot) {
         if (!layer) throw new Error("生成图像没有可见图层。");
         sourceCanvas = {width:source.width,height:source.height,content:layer.boundsNoEffects};
       } finally { source.closeWithoutSaving(); }
+      stage = "保存原选区";
       ps.app.activeDocument = doc;
       if (doc.selection.bounds) {
         const bounds = doc.selection.bounds;
-        if (doc.selection.solid && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= doc.width && bounds.bottom <= doc.height) rectangularSelection = {...bounds};
+        if (doc.selection.solid && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= doc.width && bounds.bottom <= doc.height)
+          rectangularSelection = {left:bounds.left,top:bounds.top,right:bounds.right,bottom:bounds.bottom};
         else savedSelection = await ps.imaging.getSelection({ documentID: doc.id });
       }
+      stage = "开始历史记录";
       suspension = await context.hostControl.suspendHistory({ documentID: doc.id, name: "PS编辑助手 · 选区编辑与边缘蒙版" });
       await doc.selection.deselect();
+      stage = "置入智能对象";
       const replies = await ps.action.batchPlay([{
         _obj: "placeEvent", null: { _path: storage.localFileSystem.createSessionToken(file), _kind: "local" },
         linked: false, freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -70,6 +80,7 @@ async function paste(file, snapshot) {
       if (replies[0] && replies[0]._obj === "error") throw new Error("无法置入智能对象。");
       const layer = doc.activeLayers[0];
       if (!layer || layer.kind !== ps.constants.LayerKind.SMARTOBJECT) throw new Error("置入结果不是智能对象，已撤销。");
+      stage = "定位智能对象";
       layer.name = "PS编辑助手 · 智能对象 · 过渡 " + snapshot.percent + "%";
       if (doc.layers[0].id !== layer.id) await layer.move(doc.layers[0], ps.constants.ElementPlacement.PLACEBEFORE);
       const b = layer.boundsNoEffects;
@@ -78,33 +89,68 @@ async function paste(file, snapshot) {
       await layer.scale(target.scaleX,target.scaleY,ps.constants.AnchorPosition.TOPLEFT);
       const scaled = layer.boundsNoEffects;
       await layer.translate(target.left - scaled.left, target.top - scaled.top);
-      if (snapshot.width*snapshot.height <= 16000000) {
-        maskData = await ps.imaging.createImageDataFromBuffer(logic.mask(snapshot.width, snapshot.height, snapshot.percent), { width: snapshot.width, height: snapshot.height, components: 1, colorSpace: "Grayscale", colorProfile: "Gray Gamma 2.2" });
+      if (!snapshot.paintStrokes && snapshot.width*snapshot.height <= 16000000) {
+        stage = "创建选区蒙版";
+        const pixels=logic.mask(snapshot.width,snapshot.height,snapshot.percent);
+        maskData = await ps.imaging.createImageDataFromBuffer(pixels, { width: snapshot.width, height: snapshot.height, components: 1, colorSpace: "Grayscale", colorProfile: "Gray Gamma 2.2" });
+        stage = "写入选区蒙版";
         await ps.imaging.putLayerMask({ documentID: doc.id, layerID: layer.id, imageData: maskData, replace: true, targetBounds: { left: snapshot.bounds.left, top: snapshot.bounds.top } });
       } else {
-        // Start with a black mask, then write the same smoothstep ramp in bounded rows.
+        // Painted masks use bounded tiles even for small selections, avoiding a
+        // full-canvas allocation in the host's imaging API.
+        stage = "创建画笔蒙版";
         const maskReply = await ps.action.batchPlay([{_obj:"make",new:{_class:"channel"},at:{_ref:"channel",_enum:"channel",_value:"mask"},using:{_enum:"userMaskEnabled",_value:"hideAll"},_options:{dialogOptions:"dontDisplay"}}],{});
         if (maskReply[0] && maskReply[0]._obj === "error") throw new Error("Photoshop 无法创建选区蒙版。");
         const rowCount = Math.max(1,Math.floor(2000000/snapshot.width));
         for (let y=0; y<snapshot.height; y+=rowCount) {
           const rows = Math.min(rowCount,snapshot.height-y);
-          maskData = await ps.imaging.createImageDataFromBuffer(logic.maskRows(snapshot.width,snapshot.height,snapshot.percent,y,rows),{width:snapshot.width,height:rows,components:1,colorSpace:"Grayscale",colorProfile:"Gray Gamma 2.2"});
+          stage = "计算蒙版第 " + (y+1) + "–" + (y+rows) + " 行";
+          const pixels=snapshot.paintStrokes?maskEditor.alphaRows(snapshot.width,snapshot.height,snapshot.paintStrokes,snapshot.percent,y,rows):logic.maskRows(snapshot.width,snapshot.height,snapshot.percent,y,rows);
+          stage = "创建蒙版第 " + (y+1) + "–" + (y+rows) + " 行图像数据";
+          maskData = await ps.imaging.createImageDataFromBuffer(pixels,{width:snapshot.width,height:rows,components:1,colorSpace:"Grayscale",colorProfile:"Gray Gamma 2.2"});
+          stage = "写入蒙版第 " + (y+1) + "–" + (y+rows) + " 行";
           try { await ps.imaging.putLayerMask({documentID:doc.id,layerID:layer.id,imageData:maskData,replace:false,targetBounds:{left:snapshot.bounds.left,top:snapshot.bounds.top+y}}); }
-          finally { maskData.dispose(); maskData=null; }
+          finally { try { maskData.dispose(); } catch (_) {} maskData=null; }
         }
       }
-      if (savedSelection) await ps.imaging.putSelection({ documentID: doc.id, imageData: savedSelection.imageData, replace: true, targetBounds: { left: savedSelection.sourceBounds.left, top: savedSelection.sourceBounds.top } });
-      else if (rectangularSelection) await doc.selection.selectRectangle(rectangularSelection,ps.constants.SelectionType.REPLACE,0);
+      stage = "恢复原选区";
+      try {
+        if (savedSelection) await ps.imaging.putSelection({ documentID: doc.id, imageData: savedSelection.imageData, replace: true, targetBounds: { left: savedSelection.sourceBounds.left, top: savedSelection.sourceBounds.top } });
+        else if (rectangularSelection) await doc.selection.selectRectangle(rectangularSelection,ps.constants.SelectionType.REPLACE,0);
+      } catch (_) { selectionWarning = true; }
+      stage = "提交历史记录";
       await context.hostControl.resumeHistory(suspension, true);
       suspension = null;
     } catch (error) {
-      if (suspension) { await context.hostControl.resumeHistory(suspension, false); suspension = null; }
-      throw error;
+      let detail = hostError(error);
+      if (suspension) {
+        try { await context.hostControl.resumeHistory(suspension, false); }
+        catch (_) { detail += "；撤销历史记录也失败，请检查图层"; }
+        suspension = null;
+      }
+      throw new Error(stage + "失败：" + detail);
     } finally {
-      if (maskData) maskData.dispose();
-      if (savedSelection) savedSelection.imageData.dispose();
-      if (previousDocument && Array.from(ps.app.documents).some(item => item.id === previousDocument.id)) ps.app.activeDocument = previousDocument;
+      // Cleanup must not turn a committed paste into a false failure and invite
+      // a duplicate paste through the retry button.
+      if (maskData) { try { maskData.dispose(); } catch (_) {} }
+      if (savedSelection) { try { savedSelection.imageData.dispose(); } catch (_) {} }
+      if (previousDocument) {
+        try { if (Array.from(ps.app.documents).some(item => item.id === previousDocument.id)) ps.app.activeDocument = previousDocument; }
+        catch (_) {}
+      }
     }
-  }, { commandName: "贴回 PS编辑助手选区编辑结果" });
+  }, { commandName: "贴回 PS编辑助手选区编辑结果", timeOut: 10 });
+  } catch (error) {
+    if (error && typeof error.message === "string" && error.message.includes("失败：")) throw error;
+    throw new Error(stage + "失败：" + hostError(error));
+  }
+  return {selectionWarning};
+}
+function hostError(error) {
+  if (error && error.number === 9) return "Photoshop 正在执行其他操作，请稍后重试";
+  if (error && typeof error.message === "string" && error.message.trim()) return error.message.trim();
+  if (error && typeof error.errorMessage === "string" && error.errorMessage.trim()) return error.errorMessage.trim();
+  if (error && error.number !== undefined) return "Photoshop 错误码 " + error.number;
+  return "Photoshop 未提供错误详情";
 }
 module.exports = { capture, paste };

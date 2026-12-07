@@ -34,6 +34,32 @@ test("Z-Image and FLUX submit their own workflow routes and image nodes",async()
   } finally {global.fetch=original;}
 });
 
+test("inpainting sends source, painted mask, prompt, denoise and selected LoRA filename",async()=>{
+  const original=global.fetch,calls=[];
+  try {
+    global.fetch=async(url,options)=>{calls.push({url,options});return response({taskId:"inpaint-1",status:"QUEUED"});};
+    await rh.submit("rh-key","inpaint","openapi/source.png",{maskFileName:"openapi/mask.png",prompt:"修复车身",denoise:0.4,loraName:"Custom detail.safetensors",useLora:true});
+    assert.match(calls[0].url,/\/run\/workflow\/2129751681347973122$/);
+    assert.deepEqual(JSON.parse(calls[0].options.body).nodeInfoList,[
+      {nodeId:"36",fieldName:"image",fieldValue:"openapi/source.png"},
+      {nodeId:"22",fieldName:"image",fieldValue:"openapi/mask.png"},
+      {nodeId:"13",fieldName:"text",fieldValue:"修复车身"},
+      {nodeId:"34",fieldName:"value",fieldValue:0.4},
+      {nodeId:"12",fieldName:"lora_name",fieldValue:"Custom detail.safetensors"},
+      {nodeId:"26",fieldName:"select",fieldValue:1}
+    ]);
+    await rh.submit("rh-key","inpaint","openapi/source.png",{maskFileName:"openapi/mask.png",prompt:"修复",denoise:0.4,loraName:"",useLora:false});
+    assert.equal(JSON.parse(calls[1].options.body).nodeInfoList.at(-1).fieldValue,2);
+    assert.equal(JSON.parse(calls[1].options.body).nodeInfoList.at(-2).fieldValue,"Details slider_copy_000000700.safetensors");
+  } finally {global.fetch=original;}
+});
+
+test("inpainting rejects missing mask, invalid denoise and LoRA path before request",async()=>{
+  await assert.rejects(rh.submit("k","inpaint","source",{prompt:"test",denoise:.4,loraName:"x.safetensors"}),/蒙版/);
+  await assert.rejects(rh.submit("k","inpaint","source",{maskFileName:"mask",prompt:"test",denoise:1.1,loraName:"x.safetensors"}),/降噪/);
+  await assert.rejects(rh.submit("k","inpaint","source",{maskFileName:"mask",prompt:"test",denoise:.4,loraName:"../x.safetensors"}),/LoRA/);
+});
+
 test("completed task downloads the image without forwarding the API key",async()=>{
   const original=global.fetch,calls=[];
   try {

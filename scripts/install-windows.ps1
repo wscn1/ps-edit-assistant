@@ -29,6 +29,9 @@ if (${env:ProgramFiles(x86)}) {
 $installer = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $installer) { throw '找不到 Adobe UPIA。请先安装或修复 Adobe Creative Cloud 桌面应用。' }
 
-& $installer /install $packagePath
-if ($LASTEXITCODE -ne 0) { throw "Adobe UPIA 安装失败，退出码：$LASTEXITCODE" }
+$installOutput = @(& $installer /install $packagePath 2>&1)
+$installOutput | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0 -or -not ($installOutput -match 'Installation Successful')) {
+  throw "Adobe UPIA 未确认安装成功，退出码：$LASTEXITCODE"
+}
 Write-Host '安装命令已成功。保存 Photoshop 文档后重启 Photoshop，再在“增效工具”中打开 PS编辑助手。'

@@ -26,6 +26,19 @@ const APPS = Object.freeze({
     route: "workflow/2068164749141037057",
     inputNode: "136",
     outputNode: "101"
+  }),
+  inpaint: Object.freeze({
+    id: "inpaint",
+    name: "FLUX 局部重绘",
+    action: "局部重绘",
+    route: "workflow/2129751681347973122",
+    inputNode: "36",
+    maskNode: "22",
+    promptNode: "13",
+    denoiseNode: "34",
+    loraNode: "12",
+    switchNode: "26",
+    outputNode: "5"
   })
 });
 const API = "https://www.runninghub.cn/openapi/v2";
@@ -72,9 +85,26 @@ async function upload(apiKey, bytes, type) {
   if (typeof fileName !== "string" || !fileName || fileName.includes("..") || /^https?:/i.test(fileName)) throw new Error("RunningHub 未返回有效的图片文件名。");
   return fileName;
 }
-async function submit(apiKey, appId, fileName) {
+function inpaintNodes(selected, fileName, options) {
+  if (!options || !options.maskFileName) throw new Error("请先绘制或上传局部重绘蒙版。");
+  const prompt = String(options.prompt || "").trim();
+  if (!prompt) throw new Error("请填写局部重绘提示词。");
+  const denoise = Number(options.denoise);
+  if (!Number.isFinite(denoise) || denoise < 0.05 || denoise > 1) throw new Error("降噪强度应在 0.05 至 1 之间。");
+  const loraName = options.useLora === false ? require("./lora.js").DEFAULT : require("./lora.js").name(options.loraName);
+  return [
+    {nodeId:selected.inputNode,fieldName:"image",fieldValue:fileName},
+    {nodeId:selected.maskNode,fieldName:"image",fieldValue:options.maskFileName},
+    {nodeId:selected.promptNode,fieldName:"text",fieldValue:prompt},
+    {nodeId:selected.denoiseNode,fieldName:"value",fieldValue:denoise},
+    {nodeId:selected.loraNode,fieldName:"lora_name",fieldValue:loraName},
+    {nodeId:selected.switchNode,fieldName:"select",fieldValue:options.useLora === false ? 2 : 1}
+  ];
+}
+async function submit(apiKey, appId, fileName, options) {
   const selected = app(appId);
-  const body = {nodeInfoList:[{nodeId:selected.inputNode,fieldName:"image",fieldValue:fileName}],instanceType:"default",usePersonalQueue:false};
+  const nodes = appId === "inpaint" ? inpaintNodes(selected,fileName,options) : [{nodeId:selected.inputNode,fieldName:"image",fieldValue:fileName}];
+  const body = {nodeInfoList:nodes,instanceType:"default",usePersonalQueue:false};
   const response = await request(API + "/run/" + selected.route, {method:"POST", headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify(body)});
   const result = await json(response, "提交任务");
   if (!result.taskId || result.status === "FAILED") throw new Error(result.errorMessage || "RunningHub 未返回任务 ID。");
@@ -104,4 +134,4 @@ async function query(apiKey, taskId, appId, signal) {
   const type = require("./core.js").imageType(bytes);
   return {bytes,type};
 }
-module.exports = {APPS, key, app, upload, submit, query, resultURL};
+module.exports = {APPS, key, app, upload, submit, query, resultURL, inpaintNodes};
