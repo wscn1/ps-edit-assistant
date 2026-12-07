@@ -88,6 +88,16 @@ async function capture(percent) {
   }, { commandName: "读取 PS编辑助手选区" });
   return snapshot;
 }
+async function placedFrame(doc, layer) {
+  try {
+    const reply = await ps.action.batchPlay([{
+      _obj:"get", _target:[
+        {_property:"smartObjectMore"}, {_ref:"layer",_id:layer.id}, {_ref:"document",_id:doc.id}
+      ], _options:{dialogOptions:"dontDisplay"}
+    }],{});
+    return logic.smartFrame(reply[0] && reply[0].smartObjectMore && reply[0].smartObjectMore.transform);
+  } catch (_) { return null; }
+}
 async function paste(file, snapshot) {
   let stage = "进入 Photoshop 贴回操作";
   let selectionWarning = false;
@@ -105,15 +115,6 @@ async function paste(file, snapshot) {
     let savedSelection, rectangularSelection, suspension, maskData;
     const previousDocument = ps.app.activeDocument;
     try {
-      stage = "打开生成结果";
-      const source = await ps.app.open(file);
-      let sourceCanvas;
-      try {
-        await context.hostControl.registerAutoCloseDocument(source.id);
-        const layer = source.layers[0];
-        if (!layer) throw new Error("生成图像没有可见图层。");
-        sourceCanvas = {width:source.width,height:source.height,content:layer.boundsNoEffects};
-      } finally { source.closeWithoutSaving(); }
       stage = "保存原选区";
       ps.app.activeDocument = doc;
       if (doc.selection.bounds) {
@@ -139,10 +140,33 @@ async function paste(file, snapshot) {
       if (doc.layers[0].id !== layer.id) await layer.move(doc.layers[0], ps.constants.ElementPlacement.PLACEBEFORE);
       const b = layer.boundsNoEffects;
       if (!(b.right > b.left && b.bottom > b.top)) throw new Error("智能对象边界无效。");
-      const target = logic.placement(sourceCanvas,sourceCanvas.content,b,snapshot);
-      await layer.scale(target.scaleX,target.scaleY,ps.constants.AnchorPosition.TOPLEFT);
-      const scaled = layer.boundsNoEffects;
-      await layer.translate(target.left - scaled.left, target.top - scaled.top);
+      const placed = await placedFrame(doc,layer);
+      if (placed) {
+        // The transform corners describe the entire embedded canvas, including
+        // transparent margins; layer.boundsNoEffects describes visible pixels.
+        const target = logic.framePlacement(placed,snapshot);
+        await layer.scale(target.scale,target.scale,ps.constants.AnchorPosition.TOPLEFT);
+        const scaled = await placedFrame(doc,layer);
+        if (!scaled) throw new Error("缩放后无法读取智能对象画布边界。");
+        await layer.translate(target.left-scaled.left,target.top-scaled.top);
+      } else {
+        // Older hosts may omit smartObjectMore. Keep the existing geometry path
+        // so pasteback remains usable, even though it briefly opens the image.
+        stage = "读取兼容尺寸";
+        const source = await ps.app.open(file);
+        let sourceCanvas;
+        try {
+          await context.hostControl.registerAutoCloseDocument(source.id);
+          const sourceLayer = source.layers[0];
+          if (!sourceLayer) throw new Error("生成图像没有可见图层。");
+          sourceCanvas = {width:source.width,height:source.height,content:sourceLayer.boundsNoEffects};
+        } finally { source.closeWithoutSaving(); ps.app.activeDocument=doc; }
+        stage = "定位智能对象";
+        const target = logic.placement(sourceCanvas,sourceCanvas.content,b,snapshot);
+        await layer.scale(target.scaleX,target.scaleY,ps.constants.AnchorPosition.TOPLEFT);
+        const scaled = layer.boundsNoEffects;
+        await layer.translate(target.left-scaled.left,target.top-scaled.top);
+      }
       if (!snapshot.paintStrokes && snapshot.width*snapshot.height <= 16000000) {
         stage = "创建选区蒙版";
         const pixels=logic.mask(snapshot.width,snapshot.height,snapshot.percent);

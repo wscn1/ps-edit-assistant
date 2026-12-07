@@ -370,13 +370,11 @@ async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceM
   $("history").insertBefore(card,$("history").firstChild);
   $("empty").style.display = "none";
   $("historyCount").textContent = "结果 · " + history.length;
-  // Paste before asking Photoshop to open a second temporary preview document.
-  if (!snapshot) await previewResult(entry);
+  // The downloaded bytes are already available. Display them without opening
+  // another Photoshop document or changing the active canvas.
+  try { preview.src = "data:image/" + (next.type === "jpg" ? "jpeg" : next.type) + ";base64," + core.encode(next.bytes); }
+  catch (_) { preview.style.display = "none"; title.textContent += " · 预览不可用，可保存原图"; }
   return entry;
-}
-async function previewResult(entry) {
-  try { entry.preview.src = "data:image/jpeg;base64," + await imageFiles.jpeg(entry.file,400,500000,false); }
-  catch (_) { entry.preview.style.display = "none"; entry.title.textContent += " · 预览不可用，可保存原图"; }
 }
 async function deleteResult(entry) {
   try { await entry.file.delete(); } catch (_) {}
@@ -388,6 +386,7 @@ async function deleteResult(entry) {
     if(i!==-1)historyButtons.splice(i,1);
   }
   entry.snapshot=null;
+  entry.preview.src="";
   $("historyCount").textContent=history.length ? "结果 · "+history.length : "结果";
   $("empty").style.display=history.length ? "none" : "block";
   status("");
@@ -463,7 +462,7 @@ async function resumeUpscale() {
       if (next) {
         const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
         upscaleTask = null;
-        if (entry.snapshot) { try { await pastePending(entry); } finally { await previewResult(entry); } }
+        if (entry.snapshot) await pastePending(entry);
         else status("超清完成。");
         return;
       }
@@ -489,7 +488,7 @@ async function editSelection() {
   try { next = await core.generate(apiKey, body); }
   finally { clearInterval(timer); }
   const entry = await showResult(next, "图像编辑", snapshot, Date.now()-started, userPrompt, "edit");
-  if(snapshot) { try { await pastePending(entry); } finally { await previewResult(entry); } }
+  if(snapshot) await pastePending(entry);
   else status("编辑完成。");
 }
 async function importImage(entry, asNewDocument) {
@@ -668,7 +667,7 @@ async function resumeRunninghub() {
       if (next) {
         const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,task.prompt||"",task.appId);
         runninghubTask=null;
-        if (entry.snapshot) { try { await pastePending(entry); } finally { await previewResult(entry); } }
+        if (entry.snapshot) await pastePending(entry);
         else status(task.label + "完成，可置入当前文档。");
         return;
       }

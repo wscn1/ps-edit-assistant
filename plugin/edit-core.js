@@ -59,4 +59,20 @@ function placement(source, content, placed, frame) {
     top:frame.bounds.top+(frame.height-source.height*desired)/2+content.top*desired
   };
 }
-module.exports = { geometry, mask, maskRows, request, verifyTarget, placement };
+function smartFrame(transform) {
+  if (!Array.isArray(transform) || transform.length !== 8 || !transform.every(Number.isFinite)) return null;
+  const [x0,y0,x1,y1,x2,y2,x3,y3] = transform;
+  const width = x1-x0, height = y3-y0;
+  if (width <= 0 || height <= 0 ||
+      Math.max(Math.abs(y1-y0),Math.abs(y2-y3),Math.abs(x2-x1),Math.abs(x3-x0)) > Math.max(width,height)*0.001)
+    return null;
+  return {left:x0,top:y0,width,height};
+}
+function framePlacement(placed, frame) {
+  if (!placed || ![placed.left,placed.top,placed.width,placed.height].every(Number.isFinite) ||
+      placed.width <= 0 || placed.height <= 0) throw new Error("智能对象画布边界无效。");
+  const scale = Math.max(frame.width/placed.width,frame.height/placed.height);
+  const width = placed.width*scale, height = placed.height*scale;
+  return {scale:scale*100,left:frame.bounds.left+(frame.width-width)/2,top:frame.bounds.top+(frame.height-height)/2};
+}
+module.exports = { geometry, mask, maskRows, request, verifyTarget, placement, smartFrame, framePlacement };

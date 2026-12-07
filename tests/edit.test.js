@@ -53,14 +53,15 @@ test("paste protects original document identity, canvas and history", () => {
   logic.verifyTarget(doc,snap);
   for(const changed of [null,{...doc,id:2},{...doc,width:101},{...doc,activeHistoryState:{id:4}}]) assert.throws(()=>logic.verifyTarget(changed,snap));
 });
-function hostFixture(failMask=false) {
+function hostFixture(failMask=false,legacyFrame=false) {
   const calls=[];
   const data={dispose(){calls.push("dispose");if(failMask==="dispose")throw undefined;}};
-  const layer={id:7,kind:"smart",boundsNoEffects:{left:10,top:20,right:2010,bottom:1620},async scale(w,h){calls.push(["scale",w,h]);this.boundsNoEffects={left:10,top:20,right:110,bottom:100};},async translate(x,y){calls.push(["translate",x,y]);}};
+  let transform=[10,20,2010,20,2010,1620,10,1620];
+  const layer={id:7,kind:"smart",boundsNoEffects:{left:10,top:20,right:2010,bottom:1620},async scale(w,h){calls.push(["scale",w,h]);this.boundsNoEffects={left:10,top:20,right:110,bottom:100};transform=[10,20,110,20,110,100,10,100];},async translate(x,y){calls.push(["translate",x,y]);}};
   const doc={id:1,width:400,height:300,activeHistoryState:{id:4},selection:{bounds:{left:30,top:40},async deselect(){calls.push("deselect");},async selectRectangle(bounds,mode,feather){calls.push(["nativeSelection",bounds,mode,feather]);if(failMask==="restore")throw undefined;}},layers:[layer],activeLayers:[layer]};
   const source={id:2,width:2000,height:1600,layers:[{boundsNoEffects:{left:0,top:0,right:2000,bottom:1600}}],closeWithoutSaving(){calls.push("sourceClose");}};
   const ctx={hostControl:{async registerAutoCloseDocument(){},async suspendHistory(){calls.push("suspend");return 5;},async resumeHistory(id,commit){calls.push(["resume",id,commit]);}}};
-  const ps={app:{documents:[doc],activeDocument:doc,async open(){return source;}},core:{async executeAsModal(fn){if(failMask==="modal")throw {number:9};await fn(ctx);}},constants:{LayerKind:{SMARTOBJECT:"smart"},AnchorPosition:{TOPLEFT:"topLeft"},SelectionType:{REPLACE:"replace"}},action:{async batchPlay(items){calls.push([items[0]._obj,items[0]]);return [{}];}},imaging:{
+  const ps={app:{documents:[doc],activeDocument:doc,async open(){calls.push("sourceOpen");return source;}},core:{async executeAsModal(fn){if(failMask==="modal")throw {number:9};await fn(ctx);}},constants:{LayerKind:{SMARTOBJECT:"smart"},AnchorPosition:{TOPLEFT:"topLeft"},SelectionType:{REPLACE:"replace"}},action:{async batchPlay(items){calls.push([items[0]._obj,items[0]]);return items[0]._obj==="get" ? [{smartObjectMore:legacyFrame ? undefined : {transform}}] : [{}];}},imaging:{
     async getSelection(){return {imageData:data,sourceBounds:{left:30,top:40}};},
     async putSelection(o){calls.push(["selection",o.targetBounds]);},
     async createImageDataFromBuffer(bytes,o){calls.push(["maskBytes",bytes.length]);assert.equal(o.components,1);return data;},
@@ -75,9 +76,23 @@ test("embeds original smart object, transforms to crop and restores selection in
   const placement=f.calls.find(x=>x[0]==="placeEvent")[1];assert.equal(placement.null._path,"original-file");assert.equal(placement.linked,false);
   assert.deepEqual(f.calls.find(x=>x[0]==="scale"),["scale",5,5]);
   assert.deepEqual(f.calls.find(x=>x[0]==="translate"),["translate",20,20]);
+  assert.ok(!f.calls.includes("sourceOpen"));
   const mask=f.calls.find(x=>x[0]==="mask");assert.equal(mask[1].left,30);assert.equal(mask[1].top,40);
   assert.ok(f.calls.some(x=>x[0]==="selection"));
   assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===true));
+});
+test("older hosts fall back to source metadata when smart-object frame is unavailable",async()=>{
+  const f=hostFixture(false,true);await f.edit.paste({},f.snapshot);
+  assert.ok(f.calls.includes("sourceOpen"));
+  assert.ok(f.calls.some(x=>x[0]==="resume"&&x[2]===true));
+});
+test("transparent visible bounds do not change the full-canvas placement",async()=>{
+  const f=hostFixture();
+  f.doc.activeLayers[0].boundsNoEffects={left:510,top:420,right:1510,bottom:1220};
+  await f.edit.paste({},f.snapshot);
+  assert.deepEqual(f.calls.find(x=>x[0]==="scale"),["scale",5,5]);
+  assert.deepEqual(f.calls.find(x=>x[0]==="translate"),["translate",20,20]);
+  assert.ok(!f.calls.includes("sourceOpen"));
 });
 test("mask failure rolls back smart object instead of leaving an unmasked overlay",async()=>{
   const f=hostFixture(true);await assert.rejects(f.edit.paste({},f.snapshot),/mask failure/);
@@ -120,6 +135,13 @@ test("transparent source uses its full canvas frame instead of stretching visibl
   assert.equal(fit.left,550);assert.equal(fit.top,450);
   const wide=logic.placement({width:2000,height:1000},{left:0,top:0,right:2000,bottom:1000},{left:0,top:0,right:2000,bottom:1000},{bounds:{left:0,top:0},width:1000,height:1000});
   assert.equal(wide.scaleX,100);assert.equal(wide.scaleY,100);assert.equal(wide.left,-500);
+});
+test("smart-object transform uses the full transparent canvas for placement",()=>{
+  const placed=logic.smartFrame([510,420,1510,420,1510,1220,510,1220]);
+  assert.deepEqual(placed,{left:510,top:420,width:1000,height:800});
+  assert.deepEqual(logic.framePlacement(placed,{bounds:{left:300,top:400},width:1000,height:500}),
+    {scale:100,left:300,top:250});
+  assert.equal(logic.smartFrame([0,0,100,2,100,100,0,100]),null);
 });
 test("large selection writes the exact transition in bounded mask tiles",async()=>{
   const f=hostFixture();f.snapshot.width=5000;f.snapshot.height=4000;f.snapshot.percent=25;

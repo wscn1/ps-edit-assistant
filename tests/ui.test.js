@@ -232,12 +232,14 @@ test("inpainting can save a custom LoRA name, paint a mask and retain the prompt
  assert.equal(f.nodes.history.children.length,1);
  assert.equal(f.nodes.history.children[0].children[1].textContent,"修复车灯");
 });
-test("selection inpainting pastes before opening the result preview",async()=>{
+test("selection inpainting previews downloaded bytes without reopening Photoshop",async()=>{
  const f=fixture();await f.show();f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[3].listeners.click();
  await f.nodes.advancedSelection.listeners.click();
  f.nodes.inpaintPrompt.value="修复车灯";
  f.nodes.advancedMaskOverlay.listeners.pointerdown({clientX:100,clientY:100,pointerId:1,target:f.nodes.advancedMaskOverlay});
  f.nodes.advancedMaskOverlay.listeners.pointerup();
  await f.nodes.advancedRun.listeners.click();
- assert.deepEqual(f.events.slice(-2),["paste","preview"]);
+ assert.equal(f.events.at(-1),"paste");
+ assert.equal(f.events.filter(event=>event==="preview").length,0);
+ assert.match(f.nodes.history.children[0].children[3].src,/^data:image\/png;base64,/);
 });
