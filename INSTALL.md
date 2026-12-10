@@ -4,7 +4,7 @@
 
 ## 方式一：双击安装，适合大多数人
 
-1. 打开 [最新版下载页](https://github.com/wscn1/ps-edit-assistant/releases/latest)，下载以 `PS-Edit-Assistant-` 开头、以 `.ccx` 结尾的文件（当前版本为 `0.8.17`）。
+1. 打开 [最新版下载页](https://github.com/wscn1/ps-edit-assistant/releases/latest)，下载以 `PS-Edit-Assistant-` 开头、以 `.ccx` 结尾的文件（当前版本为 `0.8.21`）。
 2. 双击 `.ccx`，按 Creative Cloud 的提示确认并安装。
 3. 重启 Photoshop，打开「增效工具」→「PS编辑助手」。
 

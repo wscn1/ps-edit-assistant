@@ -837,6 +837,7 @@ async function init() {
     $("advancedPaste").addEventListener("click", () => guarded(advancedPaste));
     $("inpaintSaveLora").addEventListener("click",()=>guarded(saveLoraName));
     $("inpaintRemoveLora").addEventListener("click",()=>guarded(removeLoraName));
+    $("loraToggleLabel").addEventListener("click",()=>{if(!busy)$("inpaintUseLora").checked=!$("inpaintUseLora").checked;});
     $("loraSelect").addEventListener("change",()=>{
       if(busy)return;
       const index=$("loraSelect").selectedIndex;

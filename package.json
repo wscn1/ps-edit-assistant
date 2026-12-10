@@ -1,6 +1,6 @@
 {
   "name": "ark-canvas-photoshop",
-  "version": "0.8.17",
+  "version": "0.8.21",
   "private": true,
   "description": "Photoshop UXP plugin for Volcengine Ark image generation",
   "scripts": {

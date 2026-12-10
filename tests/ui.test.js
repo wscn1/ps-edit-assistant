@@ -115,6 +115,13 @@ test("advanced entry draws the crown and opens with keyboard",async()=>{
  f.nodes.advancedToggle.listeners.keydown({key:" ",preventDefault(){}});
  assert.equal(f.nodes.advancedPanel.style.display,"block");
 });
+test("LoRA keeps a native checkbox with an external aligned label",async()=>{
+ const f=fixture();await f.show();
+ assert.match(html,/<sp-checkbox id="inpaintUseLora" checked aria-label="使用 LoRA"><\/sp-checkbox><span id="loraToggleLabel"/);
+ assert.equal(f.nodes.inpaintUseLora.checked,true);
+ f.nodes.loraToggleLabel.listeners.click();
+ assert.equal(f.nodes.inpaintUseLora.checked,false);
+});
 test("generation uses selection and uploads as references without auto-paste",async()=>{
  const f=fixture();await f.show();await f.nodes.useSelection.listeners.click();upload(f,"style.jpg");await f.nodes.addReference.listeners.click();await gen(f);assert.equal(f.request().image.length,2);assert.equal(f.counts().pasted,0);
 });

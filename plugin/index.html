@@ -56,9 +56,8 @@
         <div id="inpaintMaskName" class="hint">尚未绘制蒙版</div>
       </div>
       <div id="loraOptions" class="group" style="display:none">
-        <label id="loraToggle" class="loraToggle"><input id="inpaintUseLora" type="checkbox" checked><span>使用 LoRA</span></label>
-        <div class="loraHeading"><label for="loraSelect">LoRA 模型</label><span class="helpIcon" tabindex="0" aria-label="支持自定义模型添加，请输入文件名称" title="支持自定义模型添加，请输入文件名称">?</span></div>
-        <div class="loraSelectWrap"><sp-dropdown id="loraSelect" size="m"><sp-menu id="inpaintLoraList" slot="options"></sp-menu></sp-dropdown></div>
+        <div id="loraToggle" class="loraToggle"><sp-checkbox id="inpaintUseLora" checked aria-label="使用 LoRA"></sp-checkbox><span id="loraToggleLabel" class="loraToggleLabel">使用 LoRA</span><span class="helpIcon" tabindex="0" aria-label="支持自定义模型添加，请输入文件名称" title="支持自定义模型添加，请输入文件名称">?</span></div>
+        <div class="loraSelectWrap"><sp-dropdown id="loraSelect" size="m" aria-label="LoRA 模型"><sp-menu id="inpaintLoraList" slot="options"></sp-menu></sp-dropdown></div>
         <div id="loraAdd" style="display:none">
           <sp-textfield id="inpaintLoraName" aria-label="LoRA 文件名" placeholder="模型文件名.safetensors"></sp-textfield>
           <div class="advancedSources"><button id="inpaintSaveLora">确认保存</button><button id="loraCancel">取消</button></div>
@@ -86,5 +85,5 @@
     <span id="updateMessage"></span>
     <button id="openRelease" class="small">查看更新与安装</button>
   </div>
-  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.17</span></div>
+  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.21</span></div>
 </div></div><script src="main.js"></script></body></html>
