@@ -1,7 +1,7 @@
 "use strict";
 function geometry(bounds, docWidth, docHeight, percent) {
   if (!bounds) throw new Error("请先使用矩形选框工具框选需要编辑的区域。");
-  if (!Number.isFinite(percent) || percent < 0 || percent > 70 || percent % 5 !== 0) throw new Error("蒙版过渡比例须为 0%–70%，每档 5%。");
+  if (!Number.isInteger(percent) || percent < 0 || percent > 70) throw new Error("蒙版过渡比例须为 0%–70%，每档 1%。");
   const b = { left: Math.max(0, Math.floor(bounds.left)), top: Math.max(0, Math.floor(bounds.top)), right: Math.min(docWidth, Math.ceil(bounds.right)), bottom: Math.min(docHeight, Math.ceil(bounds.bottom)) };
   const width = b.right - b.left, height = b.bottom - b.top;
   if (![...Object.values(b), width, height].every(Number.isFinite) || width < 16 || height < 16) throw new Error("画布内选区至少为 16 × 16 像素。");

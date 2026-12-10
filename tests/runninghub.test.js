@@ -30,7 +30,7 @@ test("Z-Image and FLUX submit their own workflow routes and image nodes",async()
     assert.match(calls[0].url,/\/run\/workflow\/2090648367851466753$/);
     assert.match(calls[1].url,/\/run\/workflow\/2068164749141037057$/);
     assert.deepEqual(JSON.parse(calls[0].options.body).nodeInfoList,[{nodeId:"51",fieldName:"image",fieldValue:"openapi/z.png"}]);
-    assert.deepEqual(JSON.parse(calls[1].options.body).nodeInfoList,[{nodeId:"136",fieldName:"image",fieldValue:"openapi/f.png"}]);
+    assert.deepEqual(JSON.parse(calls[1].options.body).nodeInfoList,[{nodeId:"136",fieldName:"image",fieldValue:"openapi/f.png"},{nodeId:"18",fieldName:"lora_name",fieldValue:"Details slider_copy_000000700.safetensors"}]);
   } finally {global.fetch=original;}
 });
 
@@ -89,4 +89,48 @@ test("running tasks remain pending and failures stop without resubmission",async
     global.fetch=async()=>response({status:"FAILED",errorMessage:"workflow failed"});
     await assert.rejects(rh.query("rh-key","123","kandinsky"),error=>error.terminal===true);
   } finally {global.fetch=original;}
+});
+
+
+test("FLUX image-to-image sends count and LoRA in one workflow invocation",async()=>{
+ const original=global.fetch,calls=[];
+ try {
+  global.fetch=async(url,options)=>{calls.push({url,options});return response({taskId:"batch",status:"QUEUED"});};
+  await rh.submit("key","img2img","input.png",{amount:3,loraName:"Custom.safetensors",denoise:0.42});
+  assert.equal(calls.length,1);
+  assert.match(calls[0].url,/2094665887809892353$/);
+  assert.deepEqual(JSON.parse(calls[0].options.body).nodeInfoList,[
+   {nodeId:"13",fieldName:"image",fieldValue:"input.png"},
+   {nodeId:"12",fieldName:"lora_name",fieldValue:"Custom.safetensors"},
+   {nodeId:"18",fieldName:"amount",fieldValue:3},
+   {nodeId:"1",fieldName:"denoise",fieldValue:0.42}
+  ]);
+  for(const amount of [0,5,1.5,NaN])await assert.rejects(rh.submit("key","img2img","input.png",{amount}),/数量/);
+  for(const denoise of [0,1.01,NaN])await assert.rejects(rh.submit("key","img2img","input.png",{denoise}),/降噪/);
+  assert.equal(calls.length,1);
+  assert.equal(rh.workflowNodes(rh.app("img2img"),"input.png").find(n=>n.nodeId==="1").fieldValue,0.67);
+  const upscale=rh.workflowNodes(rh.app("flux"),"input.png",{loraName:"Car.safetensors"});
+  assert.equal(upscale.find(n=>n.nodeId==="18").fieldValue,"Car.safetensors");
+  assert.ok(!upscale.some(n=>n.nodeId==="106"));
+ }finally{global.fetch=original;}
+});
+
+test("batch downloads are ordered and resume after partial failure without duplicate saved images",async()=>{
+ const original=global.fetch,seen=[],downloads=[],completed=new Set();let fail=true;
+ const items=[1,2,3].map(n=>({nodeId:"3",outputType:"png",url:"https://rh-123.cos.ap-beijing.myqcloud.com/"+n+".png"}));
+ try {
+  global.fetch=async(url)=>{
+   if(url.endsWith("/query"))return response({status:"SUCCESS",results:[{...items[0],nodeId:"preview"},...items]});
+   downloads.push(url);
+   if(fail && url.endsWith("2.png"))throw new Error("offline");
+   return response(null);
+  };
+  const receive=async(image,index,total)=>{seen.push(index);assert.equal(total,3);assert.deepEqual(image.bytes,png);};
+  await assert.rejects(rh.query("key","batch","img2img",null,receive,completed),/网络/);
+  assert.deepEqual(seen,[0]);assert.deepEqual([...completed],[0]);
+  fail=false;
+  await rh.query("key","batch","img2img",null,receive,completed);
+  assert.deepEqual(seen,[0,1,2]);
+  assert.equal(downloads.filter(url=>url.endsWith("1.png")).length,1);
+ }finally{global.fetch=original;}
 });

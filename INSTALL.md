@@ -4,7 +4,7 @@
 
 ## 方式一：双击安装，适合大多数人
 
-1. 打开 [最新版下载页](https://github.com/wscn1/ps-edit-assistant/releases/latest)，下载以 `PS-Edit-Assistant-` 开头、以 `.ccx` 结尾的文件（当前版本为 `0.8.14`）。
+1. 打开 [最新版下载页](https://github.com/wscn1/ps-edit-assistant/releases/latest)，下载以 `PS-Edit-Assistant-` 开头、以 `.ccx` 结尾的文件（当前版本为 `0.8.17`）。
 2. 双击 `.ccx`，按 Creative Cloud 的提示确认并安装。
 3. 重启 Photoshop，打开「增效工具」→「PS编辑助手」。
 
@@ -23,8 +23,8 @@ agent 会按你电脑上的实际路径处理。如果路径找不到，安装�
 ## 更新与常见问题
 
 - 更新：面板底部版本号在 3 秒内连续点 5 次，可查询最新正式版；下载新版后按原方式安装，保存文档并重启 Photoshop。终端安装用户先在仓库目录运行 `git pull`，再重复校验和安装命令。
-- 装好了却找不到：**确认 Photoshop 版本至少为 25.2，重启 Photoshop，并在「增效工具」菜单寻找「PS编辑助手」。
-- 双击安装报错：**在 Creative Cloud 的错误提示中打开「详细信息」，查看具体原因。Mac 目录安装若无法找到唯一目标位置，请先核对本机 UXP 路径。
-- 功能提示缺少密钥：打开面板「账号设置」。方舟、智能超清、RunningHub 是三种不同的 Key，按要使用的功能填写；
+- 装好了却找不到：确认 Photoshop 版本至少为 25.2，重启 Photoshop，并在「增效工具」菜单寻找「PS编辑助手」。
+- 双击安装报错：在 Creative Cloud 的错误提示中打开「详细信息」，查看具体原因。Mac 目录安装若无法找到唯一目标位置，请先核对本机 UXP 路径。
+- 功能提示缺少密钥：打开面板「账号设置」。方舟、智能超清、RunningHub 是三种不同的 Key，按要使用的功能填写。
 
 要修改插件源码时，可以用 Adobe UXP Developer Tool 加载 `plugin/manifest.json`；普通使用不需要这一步。开发者加载方法见 [Adobe UDT 指南](https://developer.adobe.com/uxp/guides/how-to/udt-deep-dive/plugin-workflows)。

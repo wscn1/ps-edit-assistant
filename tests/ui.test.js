@@ -6,23 +6,25 @@ const core = require("../plugin/core.js");
 const config = require("../plugin/config.js");
 const html = fs.readFileSync(require.resolve("../plugin/index.html"),"utf8");
 function fixture() {
-  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{left:0,top:0,right:200,bottom:200,width:200,height:200};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c){this.children.unshift(c);},get firstChild(){return this.children[0]||null;}};}
+  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{left:0,top:0,right:200,bottom:200,width:200,height:200};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){c.parent=this;this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c,before){if(c.parent)c.parent.removeChild(c);const at=before?this.children.indexOf(before):this.children.length;c.parent=this;this.children.splice(at<0?this.children.length:at,0,c);},get nextSibling(){return this.parent?this.parent.children[this.parent.children.indexOf(this)+1]||null:null;},get firstChild(){return this.children[0]||null;}};}
   const nodes={}; for(const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=node();
-  nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;nodes.inpaintDenoise.value=.4;nodes.inpaintBrush.value=8;nodes.inpaintUseLora.checked=true;
+  const windowListeners={};
+  nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;nodes.inpaintDenoise.value=.4;nodes.img2imgDenoise.value=.67;nodes.inpaintBrush.value=15;nodes.inpaintUseLora.checked=true;
   let crownDrawn=false,updateChecks=0;
   nodes.advancedCrown.getContext=()=>({scale(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){crownDrawn=true;},fillRect(){}});
-  let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null,holdQuery=null;const captures=[],pastePercents=[],events=[];
+  let batchCount=1,rhSubmitCount=0,rhOptions;let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null,holdQuery=null;const captures=[],pastePercents=[],events=[];
   const files=[],saved=[],uploads=[],secrets=new Map([["ark-api-key","key"],["cv-upscale-api-key","key"],["runninghub-api-key","key"]]);let clip={"text/plain":"text"},nativePasteBytes=null;
+  const psDoc={id:1,width:100,height:100,activeHistoryState:{id:1},selection:{bounds:null}};
   const modules={
     uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getFileForOpening(options){return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(name){if(!secrets.has(name))throw new Error("missing");return new Uint8Array(Array.from(secrets.get(name)).map(c=>c.charCodeAt(0)));},async setItem(name,value){secrets.set(name,value);},async removeItem(name){secrets.delete(name);}}},entrypoints:{setup(v){setup=v;}},shell:{async openExternal(){return "";}}},
-    photoshop:{app:{documents:[{id:1}],activeDocument:{selection:{bounds:null}}}},"./core.js":{...core,async generate(key,body){assert.equal(key,"key");request=body;return {bytes:new Uint8Array([++count]),type:"png",size:"2048x2048"};}},
-    "./polling.js":require("../plugin/polling.js"),"./config.js":config,"./updates.js":{async checkLatest(){updateChecks++;return {available:true,version:"0.8.6",url:"https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.6"};}},"./manifest.json":require("../plugin/manifest.json"),"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){events.push("paste");pasted++;pastePercents.push(snapshot.percent);}},
-    "./clipboard.js":require("../plugin/clipboard.js"),"./lora.js":require("../plugin/lora.js"),"./mask-editor.js":{point:require("../plugin/mask-editor.js").point,encode(){return new Uint8Array([137,80,78,71,13,10,26,10]);}},"./image-files.js":{INPUT_EXTENSIONS:["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"],async readInput(file){return new Uint8Array(await file.read());},async jpeg(file){events.push("preview");return "preview-"+file.bytes[0];},async pasteClipboard(){if(!nativePasteBytes)throw new Error("no image");return{async read(){return nativePasteBytes;},async delete(){}};}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(holdQuery)return await holdQuery.promise;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}},
-    "./runninghub.js":{APPS:{kandinsky:{id:"kandinsky",name:"Kandinsky 放大降噪",action:"放大降噪"},zimage:{id:"zimage",name:"Z-Image 去伪存真",action:"高清洗图"},flux:{id:"flux",name:"FLUX 提质增速高清放大",action:"高清放大"},inpaint:{id:"inpaint",name:"FLUX 局部重绘",action:"局部重绘"}},app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name){advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(){return{bytes:new Uint8Array([98]),type:"png"};}}
+    photoshop:{app:{documents:[psDoc],activeDocument:psDoc}},"./core.js":{...core,async generate(key,body){assert.equal(key,"key");request=body;return {bytes:new Uint8Array([++count]),type:"png",size:"2048x2048"};}},
+    "./polling.js":require("../plugin/polling.js"),"./config.js":config,"./updates.js":{async checkLatest(){updateChecks++;return {available:true,version:"0.8.6",url:"https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.6"};}},"./manifest.json":require("../plugin/manifest.json"),"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,historyID:psDoc.activeHistoryState.id,bounds:psDoc.selection.bounds||{left:0,top:0,right:100,bottom:100},image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){events.push("paste");pasted++;pastePercents.push(snapshot.percent);}},
+    "./preview.js":{thumbnail(bytes){return {bytes:new Uint8Array([137,80,78,71,...bytes]),width:100,height:80};}},"./clipboard.js":require("../plugin/clipboard.js"),"./lora.js":require("../plugin/lora.js"),"./mask-editor.js":{point:require("../plugin/mask-editor.js").point,encode(){return new Uint8Array([137,80,78,71,13,10,26,10]);}},"./image-files.js":{INPUT_EXTENSIONS:["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"],async readInput(file){return new Uint8Array(await file.read());},async jpeg(file){events.push("preview");return "preview-"+file.bytes[0];},async pasteClipboard(){if(!nativePasteBytes)throw new Error("no image");return{async read(){return nativePasteBytes;},async delete(){}};}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(holdQuery)return await holdQuery.promise;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}},
+    "./runninghub.js":{APPS:require("../plugin/runninghub.js").APPS,app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name,options){rhSubmitCount++;rhOptions=options;batchCount=id==="img2img"?options.amount:1;advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(_key,_task,_app,_signal,receive,completed){for(let i=0;i<batchCount;i++){if(completed.has(i))continue;await receive({bytes:new Uint8Array([98+i]),type:"png"},i,batchCount);completed.add(i);}return {count:batchCount};}}
   };
   const preferences=new Map();
-  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},window:{localStorage:{getItem(key){return preferences.get(key)||null;},setItem(key,value){preferences.set(key,value);}}},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
-  return{nodes,files,saved,uploads,captures,pastePercents,events,crownDrawn:()=>crownDrawn,updateChecks:()=>updateChecks,select(){modules.photoshop.app.activeDocument.selection.bounds={left:0,top:0,right:100,bottom:100};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},window:{addEventListener(k,fn){windowListeners[k]=fn;},localStorage:{getItem(key){return preferences.get(key)||null;},setItem(key,value){preferences.set(key,value);}}},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
+  return{rhSubmitCount:()=>rhSubmitCount,rhOptions:()=>rhOptions,nodes,windowListeners,files,saved,uploads,captures,pastePercents,events,crownDrawn:()=>crownDrawn,updateChecks:()=>updateChecks,select(bounds={left:0,top:0,right:100,bottom:100}){psDoc.selection.bounds=bounds;},changeSelection(bounds){psDoc.selection.bounds=bounds;psDoc.activeHistoryState={id:psDoc.activeHistoryState.id+1};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
 }
 async function gen(f){f.nodes.modeGenerate.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();}
 function action(card,name){return card.children.flatMap(c=>c.children||[]).find(c=>c.textContent===name).listeners.click();}
@@ -186,7 +188,7 @@ test("selection reference and inpaint preview reuse captured JPEG without reopen
  const f=fixture();await f.show();await f.nodes.useSelection.listeners.click();
  assert.equal(f.nodes.references.children.length,1);
  assert.equal(f.events.filter(event=>event==="preview").length,0);
- f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[3].listeners.click();
+ f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children.find(b=>b.appId==="inpaint").listeners.click();
  await f.nodes.advancedSelection.listeners.click();
  assert.equal(f.events.filter(event=>event==="preview").length,0);
  assert.match(f.nodes.advancedSourcePreview.src,/^data:image\/jpeg;base64,/);
@@ -219,11 +221,11 @@ test("each new advanced workflow selects its own task while sharing the source c
  }
 });
 test("inpainting can save a custom LoRA name, paint a mask and retain the prompt",async()=>{
- const f=fixture();await f.show();f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[3].listeners.click();
+ const f=fixture();await f.show();f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children.find(b=>b.appId==="inpaint").listeners.click();
  upload(f,"input.jpg");await f.nodes.advancedUpload.listeners.click();
  f.nodes.inpaintLoraName.value="My repair.safetensors";
  await f.nodes.inpaintSaveLora.listeners.click();
- assert.equal(f.nodes.inpaintLoraList.children.length,2);
+ assert.equal(f.nodes.inpaintLoraList.children.length,3);
  f.nodes.inpaintPrompt.value="修复车灯";
  f.nodes.advancedMaskOverlay.listeners.pointerdown({clientX:100,clientY:100,pointerId:1,target:f.nodes.advancedMaskOverlay});
  f.nodes.advancedMaskOverlay.listeners.pointerup();
@@ -233,7 +235,7 @@ test("inpainting can save a custom LoRA name, paint a mask and retain the prompt
  assert.equal(f.nodes.history.children[0].children[1].textContent,"修复车灯");
 });
 test("selection inpainting previews downloaded bytes without reopening Photoshop",async()=>{
- const f=fixture();await f.show();f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[3].listeners.click();
+ const f=fixture();await f.show();f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children.find(b=>b.appId==="inpaint").listeners.click();
  await f.nodes.advancedSelection.listeners.click();
  f.nodes.inpaintPrompt.value="修复车灯";
  f.nodes.advancedMaskOverlay.listeners.pointerdown({clientX:100,clientY:100,pointerId:1,target:f.nodes.advancedMaskOverlay});
@@ -242,4 +244,113 @@ test("selection inpainting previews downloaded bytes without reopening Photoshop
  assert.equal(f.events.at(-1),"paste");
  assert.equal(f.events.filter(event=>event==="preview").length,0);
  assert.match(f.nodes.history.children[0].children[3].src,/^data:image\/png;base64,/);
+});
+
+
+test("image-to-image count3 creates one task, ordered cards, and only first result auto-pastes",async()=>{
+ const f=fixture();await f.show();
+ f.nodes.advancedToggle.listeners.click();
+ f.nodes.advancedList.children.find(b=>b.appId==="img2img").listeners.click();
+ await f.nodes.advancedSelection.listeners.click();
+ f.nodes.batchAmount.selectedIndex=2;f.nodes.img2imgDenoise.value=.42;
+ await f.nodes.advancedRun.listeners.click();
+ assert.equal(f.rhSubmitCount(),1);assert.equal(f.rhOptions().amount,3);assert.equal(f.rhOptions().denoise,.42);
+ assert.equal(f.counts().pasted,1);
+ assert.equal(f.nodes.history.children.length,3);
+ for(let i=0;i<3;i++) {
+  assert.ok(f.nodes.history.children[i].children[0].textContent.includes((i+1)+" / 3"));
+  await action(f.nodes.history.children[i],"保存");
+  assert.equal(f.saved[i][0],98+i);
+ }
+ await action(f.nodes.history.children[1],"贴回原位");
+ assert.equal(f.counts().pasted,2);assert.equal(f.rhSubmitCount(),1);
+});
+
+test("LoRA dropdown adds and saves names, remembers separate workflow choices",async()=>{
+ const f=fixture();await f.show();
+ const select=id=>f.nodes.advancedList.children.find(b=>b.appId===id).listeners.click();
+ select("flux");
+ f.nodes.loraSelect.selectedIndex=f.nodes.inpaintLoraList.children.length-1;
+ f.nodes.loraSelect.listeners.change();assert.equal(f.nodes.loraAdd.style.display,"block");
+ f.nodes.inpaintLoraName.value="Vehicle.safetensors";
+ await f.nodes.inpaintSaveLora.listeners.click();
+ assert.equal(f.nodes.loraSelect.title,"Vehicle.safetensors");
+ select("img2img");assert.equal(f.nodes.loraSelect.title,"F.1 Asian Girl亚洲人像_v1.0.safetensors");
+ select("flux");assert.equal(f.nodes.loraSelect.title,"Vehicle.safetensors");
+});
+
+test("offscreen preview is released while original remains available for save",async()=>{
+ const f=fixture();await f.show();await gen(f);
+ const card=f.nodes.history.children[0];const preview=card.children.find(c=>c.className==="resultPreview");
+ assert.match(preview.src,/^data:image/);
+ card.getBoundingClientRect=()=>({top:10000,bottom:10100});
+ f.nodes.scrollArea.listeners.scroll();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(preview.src,"");
+ await action(card,"保存");assert.equal(f.saved[0][0],1);
+});
+
+test("every visible result including the last history card loads its preview",async()=>{
+ const f=fixture();await f.show();
+ for(let i=0;i<4;i++)await gen(f);
+ assert.equal(f.nodes.history.children.length,4);
+ for(const card of f.nodes.history.children){
+  const preview=card.children.find(child=>child.className==="resultPreview");
+  assert.match(preview.src,/^data:image\/png;base64,/);
+ }
+});
+
+test("painted mask marks follow the displayed image when panel width changes",async()=>{
+ const f=fixture();await f.show();
+ f.nodes.advancedToggle.listeners.click();
+ f.nodes.advancedList.children.find(b=>b.appId==="inpaint").listeners.click();
+ await f.nodes.advancedSelection.listeners.click();
+ const image=f.nodes.advancedSourcePreview,overlay=f.nodes.advancedMaskOverlay;
+ image.naturalWidth=400;image.naturalHeight=400;
+ image.listeners.load();
+ overlay.getBoundingClientRect=()=>({left:0,top:0,width:Number.parseFloat(overlay.style.width),height:Number.parseFloat(overlay.style.height)});
+ overlay.listeners.pointerdown({clientX:100,clientY:100,pointerId:1,target:overlay});
+ overlay.listeners.pointerup();
+ const before=Number.parseFloat(overlay.children[0].style.left);
+ image.getBoundingClientRect=()=>({left:0,top:0,width:100,height:100});
+ f.nodes.advancedMaskStage.getBoundingClientRect=()=>({left:0,top:0,width:100,height:100});
+ f.windowListeners.resize();
+ const after=Number.parseFloat(overlay.children[0].style.left);
+ assert.ok(after<before/2+2);
+ assert.equal(overlay.children.length,1);
+});
+
+test("changed selection refreshes its reference before edit and keeps added images",async()=>{
+ const f=fixture();await f.show();f.select();await f.nodes.useSelection.listeners.click();
+ upload(f,"detail.jpg");await f.nodes.addReference.listeners.click();
+ f.changeSelection({left:10,top:10,right:90,bottom:90});
+ f.nodes.prompt.value="修复车辆";await f.nodes.run.listeners.click();
+ assert.equal(f.captures.length,2);
+ assert.equal(f.nodes.references.children.length,2);
+ assert.equal(f.counts().pasted,1);
+ assert.match(f.nodes.status.textContent,/已贴回/);
+});
+
+test("advanced task uses current selection when no source image was chosen",async()=>{
+ const f=fixture();await f.show();f.select();f.nodes.advancedToggle.listeners.click();
+ await f.nodes.advancedList.children.find(b=>b.appId==="flux").listeners.click();
+ await f.nodes.advancedRun.listeners.click();
+ assert.equal(f.advancedSubmitted(),"flux");
+ assert.equal(f.captures.length,1);
+ assert.equal(f.counts().pasted,1);
+});
+
+test("inpaint opens current selection for painting and clears strokes if selection changes",async()=>{
+ const f=fixture();await f.show();f.select();f.nodes.advancedToggle.listeners.click();
+ await f.nodes.advancedList.children.find(b=>b.appId==="inpaint").listeners.click();
+ assert.equal(f.captures.length,1);
+ assert.match(f.nodes.advancedSourcePreview.src,/^data:image\/jpeg;base64,/);
+ f.nodes.inpaintPrompt.value="修复车门";
+ f.nodes.advancedMaskOverlay.listeners.pointerdown({clientX:100,clientY:100,pointerId:1,target:f.nodes.advancedMaskOverlay});
+ f.nodes.advancedMaskOverlay.listeners.pointerup();
+ f.changeSelection({left:10,top:10,right:90,bottom:90});
+ await f.nodes.advancedRun.listeners.click();
+ assert.equal(f.captures.length,2);
+ assert.equal(f.rhSubmitCount(),0);
+ assert.match(f.nodes.status.textContent,/重新绘制蒙版/);
 });

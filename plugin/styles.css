@@ -28,9 +28,9 @@ button.wide{display:block;width:100%;margin:6px 0;}
 .advancedSources button{flex:1 1 44%;min-width:0;}
 #advancedSourceName{overflow-wrap:anywhere;}
 .advancedSourcePreview{display:block;max-width:100%;max-height:160px;object-fit:contain;margin:8px 0;border:1px solid var(--uxp-host-border-color);border-radius:3px;}
-.advancedMaskStage{display:inline-block;position:relative;max-width:100%;margin:8px 0;}
-.advancedMaskStage .advancedSourcePreview{display:block;max-width:100%;max-height:320px;margin:0;}
-.advancedMaskOverlay{position:absolute;top:0;right:0;bottom:0;left:0;touch-action:none;cursor:crosshair;overflow:hidden;}
+.advancedMaskStage{display:block;position:relative;width:100%;min-width:0;margin:8px 0;}
+.advancedMaskStage .advancedSourcePreview{display:block;width:100%;max-width:100%;height:auto;max-height:320px;object-fit:contain;margin:0;}
+.advancedMaskOverlay{position:absolute;touch-action:none;cursor:crosshair;overflow:hidden;}
 .advancedMaskOverlay .paintMark{position:absolute;display:block;background:rgba(235,65,65,.55);border-radius:50%;pointer-events:none;}
 .loraList{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;}
 .loraList button{max-width:100%;overflow:hidden;text-overflow:ellipsis;}
@@ -93,3 +93,18 @@ sp-checkbox{margin:6px 0;}
 .version span:focus{outline:1px solid #4b9cff;outline-offset:2px;}
 .updatePanel{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:8px;margin-top:8px;border:1px solid var(--uxp-host-border-color);border-radius:3px;line-height:18px;}
 .updatePanel span{flex:1 1 140px;min-width:0;}
+
+sp-dropdown{display:block;width:100%;max-width:100%;min-width:0;margin:5px 0 8px;overflow:hidden;}
+.loraHeading{display:flex;align-items:center;gap:6px;min-width:0;margin-bottom:5px;}
+.loraHeading label{margin:0;}
+.loraToggle{display:flex;align-items:center;gap:8px;min-height:28px;margin:0 0 10px;white-space:nowrap;line-height:18px;cursor:pointer;}
+.loraToggle input{display:block;flex:0 0 14px;width:14px;height:14px;margin:0;accent-color:#1473e6;}
+.loraToggle span{display:block;line-height:18px;}
+.helpIcon{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 16px;width:16px;height:16px;border:1px solid var(--uxp-host-text-color-secondary);border-radius:50%;color:var(--uxp-host-text-color-secondary);font-size:11px;line-height:1;cursor:help;}
+.helpIcon:focus{outline:1px solid #4b9cff;outline-offset:2px;}
+.helpIcon::after{content:"支持自定义模型添加，请输入文件名称";display:none;position:absolute;left:22px;top:-7px;z-index:10;width:160px;max-width:calc(100vw - 50px);padding:6px 8px;border:1px solid var(--uxp-host-border-color);border-radius:3px;background:var(--uxp-host-background-color);color:var(--uxp-host-text-color);box-shadow:0 3px 10px rgba(0,0,0,.35);font-size:12px;line-height:18px;white-space:normal;}
+.helpIcon:hover::after,.helpIcon:focus::after{display:block;}
+.loraSelectWrap{width:100%;min-width:0;max-width:100%;overflow:hidden;}
+.loraSelectWrap sp-dropdown{margin:0 0 8px;}
+#inpaintLoraList sp-menu-item{max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+#loraAdd{margin-top:8px;}

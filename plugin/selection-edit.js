@@ -32,7 +32,7 @@ function selectionContext(percent) {
   return {doc, area:logic.geometry(doc.selection.bounds, doc.width, doc.height, percent),
     documentWidth:doc.width, documentHeight:doc.height, historyID:doc.activeHistoryState.id};
 }
-async function capture(percent) {
+async function captureFull(percent, modalContext) {
   // Reading composite pixels needs no modal scope. Keeping it outside avoids
   // the workspace flash caused by entering Photoshop's modal UI state.
   const initial = selectionContext(percent);
@@ -47,7 +47,7 @@ async function capture(percent) {
       documentHeight: initial.documentHeight, historyID: initial.historyID, image, captureMode:"direct" };
   }
   let snapshot;
-  await ps.core.executeAsModal(async context => {
+  const fallback = async context => {
     const {doc,area} = selectionContext(percent);
     // Some Photoshop builds reject read-only Imaging calls outside a modal
     // scope. Retry there before opening any temporary document.
@@ -85,7 +85,55 @@ async function capture(percent) {
       ps.app.activeDocument = doc;
       if (file) { try { await file.delete(); } catch (_) {} }
     }
-  }, { commandName: "读取 PS编辑助手选区" });
+  };
+  if(modalContext) await fallback(modalContext);
+  else await ps.core.executeAsModal(fallback, { commandName: "读取 PS编辑助手选区" });
+  return snapshot;
+}
+// Photoshop orders siblings from top to bottom. Keep ancestors of the anchor
+// so their masks/blends still apply, hiding only preceding siblings at each level.
+function layerScope(layers, anchorID) {
+  const above=[];
+  for(const layer of Array.from(layers || [])) {
+    if(layer.id===anchorID)return {anchor:layer,above};
+    if(layer.layers) {
+      const nested=layerScope(layer.layers,anchorID);
+      if(nested)return {anchor:nested.anchor,above:above.concat(nested.above)};
+    }
+    above.push(layer);
+  }
+  return null;
+}
+function allLayers(layers) {
+  return Array.from(layers||[]).flatMap(layer=>[layer,...allLayers(layer.layers)]);
+}
+async function capture(percent) {
+  const doc=selectionContext(percent).doc;
+  const active=Array.from(doc.activeLayers||[]);
+  if(active.length>1)throw new Error("请只选择一个图层作为参考和贴回位置。");
+  const anchor=active[0];
+  const scope=anchor && layerScope(doc.layers,anchor.id);
+  const hidden=scope ? scope.above.filter(layer=>layer.visible) : [];
+  let snapshot;
+  if(!hidden.length) snapshot=await captureFull(percent);
+  else await ps.core.executeAsModal(async context=>{
+    // No duplicate document or tab switching. Roll back visibility even when
+    // capture fails; the original history and visibility are left untouched.
+    const suspension=await context.hostControl.suspendHistory({documentID:doc.id,name:"读取所选图层及下方参考"});
+    try {
+      const replies=await ps.action.batchPlay(hidden.map(layer=>({_obj:"hide",null:[{_ref:"layer",_id:layer.id}],_options:{dialogOptions:"dontDisplay"}})),{immediateRedraw:false});
+      if(replies.some(reply=>reply._obj==="error"))throw new Error("无法排除上方图层，请重新选择图层。");
+      snapshot=await captureFull(percent,context);
+    } finally {
+      await context.hostControl.resumeHistory(suspension,false);
+    }
+    if(snapshot)snapshot.historyID=doc.activeHistoryState.id;
+  },{commandName:"读取所选图层及下方参考"});
+  if(anchor) {
+    if(!doc.activeLayers || doc.activeLayers.length!==1 || doc.activeLayers[0].id!==anchor.id)
+      throw new Error("读取期间所选图层发生变化，请重新使用选区参考。");
+    snapshot.anchorLayerID=anchor.id;
+  }
   return snapshot;
 }
 async function placedFrame(doc, layer) {
@@ -106,12 +154,14 @@ async function paste(file, snapshot) {
   await ps.core.executeAsModal(async context => {
     stage = "核对原文档";
     const doc = Array.from(ps.app.documents).find(item => item.id === snapshot.documentID);
-    if (doc && snapshot.pasteToken && Array.from(doc.layers).some(layer => String(layer.name || "").includes(snapshot.pasteToken))) {
+    if (doc && snapshot.pasteToken && allLayers(doc.layers).some(layer => String(layer.name || "").includes(snapshot.pasteToken))) {
       stage = "确认已有贴回图层";
       alreadyPlaced = true;
       return;
     }
     logic.verifyTarget(doc, snapshot);
+    const anchor = snapshot.anchorLayerID ? (layerScope(doc.layers,snapshot.anchorLayerID)||{}).anchor : null;
+    if(snapshot.anchorLayerID && !anchor)throw new Error("原参考图层已删除，结果可手动置入。");
     let savedSelection, rectangularSelection, suspension, maskData;
     const previousDocument = ps.app.activeDocument;
     try {
@@ -127,6 +177,10 @@ async function paste(file, snapshot) {
       suspension = await context.hostControl.suspendHistory({ documentID: doc.id, name: "PS编辑助手 · 选区编辑与边缘蒙版" });
       await doc.selection.deselect();
       stage = "置入智能对象";
+      if(anchor) {
+        const selected=await ps.action.batchPlay([{_obj:"select",_target:[{_ref:"layer",_id:anchor.id}],makeVisible:false,_options:{dialogOptions:"dontDisplay"}}],{});
+        if(selected[0] && selected[0]._obj==="error")throw new Error("无法选择原参考图层。");
+      }
       const replies = await ps.action.batchPlay([{
         _obj: "placeEvent", null: { _path: storage.localFileSystem.createSessionToken(file), _kind: "local" },
         linked: false, freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -137,7 +191,7 @@ async function paste(file, snapshot) {
       if (!layer || layer.kind !== ps.constants.LayerKind.SMARTOBJECT) throw new Error("置入结果不是智能对象，已撤销。");
       stage = "定位智能对象";
       layer.name = "PS编辑助手 · 智能对象 · 过渡 " + snapshot.percent + "%";
-      if (doc.layers[0].id !== layer.id) await layer.move(doc.layers[0], ps.constants.ElementPlacement.PLACEBEFORE);
+      if (anchor && anchor.id !== layer.id) await layer.move(anchor, ps.constants.ElementPlacement.PLACEBEFORE);
       const b = layer.boundsNoEffects;
       if (!(b.right > b.left && b.bottom > b.top)) throw new Error("智能对象边界无效。");
       const placed = await placedFrame(doc,layer);
@@ -234,4 +288,4 @@ function hostError(error) {
   if (error && error.number !== undefined) return "Photoshop 错误码 " + error.number;
   return "Photoshop 未提供错误详情";
 }
-module.exports = { capture, paste };
+module.exports = { capture, paste, layerScope };

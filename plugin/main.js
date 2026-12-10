@@ -37,6 +37,8 @@ let advancedSource = null;
 let inpaintStrokes = [];
 let activeStroke = null;
 let loraNames = [lora.DEFAULT];
+let selectedLora = lora.DEFAULT;
+const loraSelections = {};
 let runninghubTask = null;
 let pollControl = null;
 const advancedButtons = [];
@@ -114,8 +116,21 @@ function selectAdvancedApp(id) {
   $("advancedRun").textContent = "开始" + advancedApp.action;
   $("inpaintOptions").style.display = id === "inpaint" ? "block" : "none";
   $("advancedMaskOverlay").style.display = id === "inpaint" ? "block" : "none";
+  $("loraOptions").style.display = ["inpaint","flux","img2img"].includes(id) ? "block" : "none";
+  $("loraToggle").style.display = id === "inpaint" ? "flex" : "none";
+  $("batchOptions").style.display = id === "img2img" ? "block" : "none";
+  $("img2imgOptions").style.display = id === "img2img" ? "block" : "none";
+  const fallback = advancedApp.defaultLora || lora.DEFAULT;
+  if (!loraNames.includes(fallback)) loraNames.push(fallback);
+  let saved; try { saved=window.localStorage.getItem("lora-selected-"+id); } catch (_) {}
+  selectedLora = loraSelections[id] || (loraNames.includes(saved) ? saved : fallback);
+  $("loraAdd").style.display="none";
+  renderLoraNames();
+  setTimeout(syncMaskOverlay,0);
   $("advancedBlendLabel").textContent = id === "inpaint" ? "笔触边缘过渡" : "贴回边缘过渡";
   advancedButtons.forEach(button => { button.className = button.appId === id ? "active" : ""; });
+  if (id === "inpaint" && !advancedSource && ps.app.documents.length && ps.app.activeDocument.selection.bounds)
+    return guarded(advancedSelection);
 }
 function renderAdvancedApps() {
   const host = $("advancedList");
@@ -144,7 +159,7 @@ function setMode(next, force = false) {
 }
 function setBusy(value) {
   busy = value;
-  ["run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun", "inpaintPrompt", "inpaintDenoise", "inpaintBrush", "inpaintUseLora", "inpaintLoraName", "inpaintSaveLora", "inpaintRemoveLora", "inpaintUndo", "inpaintClear"].forEach(id => { $(id).disabled = value; });
+  ["loraSelect", "loraCancel", "batchAmount", "img2imgDenoise", "run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun", "inpaintPrompt", "inpaintDenoise", "inpaintBrush", "inpaintUseLora", "inpaintLoraName", "inpaintSaveLora", "inpaintRemoveLora", "inpaintUndo", "inpaintClear"].forEach(id => { $(id).disabled = value; });
   referenceButtons.forEach(button => { button.disabled = value; });
   advancedButtons.forEach(button => { button.disabled = value; });
   for(const button of $("inpaintLoraList").children)button.disabled=value;
@@ -234,7 +249,7 @@ async function addReferenceBytes(bytes,name,snapshot) {
   // Photoshop just to make a thumbnail flashes the workspace unnecessarily.
   if (snapshot) ref.thumb=ref.data;
   else try { ref.thumb="data:image/jpeg;base64,"+await imageFiles.jpeg(file,96,100000,false); } catch (_) {}
-  if(snapshot) { const old=references.findIndex(r=>r.snapshot); if(old<0) references.unshift(ref); else { const previous=references[old]; references.splice(old,1,ref); previous.file.delete().catch(()=>{}); } }
+  if(snapshot) { const old=references.findIndex(r=>r.snapshot); if(old<0) references.unshift(ref); else { const previous=references[old]; references.splice(old,1,ref); if(upscaleReference===previous)upscaleReference=ref; previous.file.delete().catch(()=>{}); } }
   else references.push(ref);
   referenceState();
 }
@@ -244,6 +259,20 @@ async function useSelection() {
   const bytes=core.decode(snapshot.image.split(",")[1]);delete snapshot.image;
   await addReferenceBytes(bytes,"选区快照",snapshot);
   status(compatibility ? "已添加选区参考（兼容快照模式）。" : "已添加选区参考。");
+}
+function selectionIsNewer(snapshot) {
+  const doc=ps.app.activeDocument;
+  if(!snapshot || !doc || doc.id!==snapshot.documentID || !doc.selection || !doc.selection.bounds)return false;
+  if(!doc.activeHistoryState || doc.activeHistoryState.id!==snapshot.historyID)return true;
+  if(snapshot.anchorLayerID && doc.activeLayers && doc.activeLayers[0] && doc.activeLayers[0].id!==snapshot.anchorLayerID)return true;
+  const bounds=doc.selection.bounds,old=snapshot.bounds;
+  if(!old)return false;
+  return Math.floor(bounds.left)!==old.left || Math.floor(bounds.top)!==old.top ||
+    Math.ceil(bounds.right)!==old.right || Math.ceil(bounds.bottom)!==old.bottom;
+}
+async function refreshSelectionReference() {
+  const ref=references.find(item=>item.snapshot);
+  if(ref && selectionIsNewer(ref.snapshot))await useSelection();
 }
 async function pickReferences() {
   const selected=await fs.getFileForOpening({types:imageFiles.INPUT_EXTENSIONS,allowMultiple:true});
@@ -302,6 +331,7 @@ function validSnapshot(ref, percent=Number($("blendPercent").value)) {
   return snapshot;
 }
 async function generate() {
+  await refreshSelectionReference();
   const apiKey = $("apiKey").value.trim();
   const userPrompt = $("prompt").value.trim();
   const input = fixedInput({ prompt: userPrompt, transparent: $("transparent").checked, watermark: false, images: references.map(r => r.data) });
@@ -354,6 +384,7 @@ async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceM
     card.appendChild(reuse); entry.reuse = reuse; historyButtons.push(reuse);
   }
   const preview = document.createElement("img"); preview.className = "resultPreview"; preview.alt = label;
+  preview.addEventListener("load",schedulePreviews);
   card.appendChild(preview);
   const row = document.createElement("div"); row.className = "resultActions"; card.appendChild(row);
   entry.card = card; entry.preview = preview; entry.title = title; entry.buttons = [];
@@ -370,14 +401,39 @@ async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceM
   $("history").insertBefore(card,$("history").firstChild);
   $("empty").style.display = "none";
   $("historyCount").textContent = "结果 · " + history.length;
-  // The downloaded bytes are already available. Display them without opening
-  // another Photoshop document or changing the active canvas.
-  try { preview.src = "data:image/" + (next.type === "jpg" ? "jpeg" : next.type) + ";base64," + core.encode(next.bytes); }
-  catch (_) { preview.style.display = "none"; title.textContent += " · 预览不可用，可保存原图"; }
+  try {
+    await new Promise(resolve=>setTimeout(resolve,0));
+    const thumb=require("./preview.js").thumbnail(next.bytes);
+    entry.previewFile=await writeTemp(thumb.bytes,"png");
+    preview.style.height=Math.max(90,Math.round(260*thumb.height/thumb.width))+"px";
+    preview.style.maxHeight="360px";
+  } catch (_) { preview.style.display="none";title.textContent+=" · 预览不可用，可保存原图"; }
+  refreshPreviews();
   return entry;
+}
+let previewRefreshTimer=null;
+function schedulePreviews() {
+  if(previewRefreshTimer!==null)return;
+  previewRefreshTimer=setTimeout(()=>{previewRefreshTimer=null;refreshPreviews();},100);
+}
+async function refreshPreviews() {
+  const viewport=$("scrollArea").getBoundingClientRect();
+  for(const entry of history) {
+    const bounds=entry.card.getBoundingClientRect();
+    const visible=bounds.bottom>=viewport.top-100 && bounds.top<=viewport.bottom+100;
+    entry.previewWanted=visible;
+    if(!visible){entry.preview.src="";continue;}
+    if(!entry.previewFile || entry.preview.src || entry.previewLoading)continue;
+    entry.previewLoading=true;
+    try {
+      const bytes=new Uint8Array(await entry.previewFile.read({format:storage.formats.binary}));
+      if(entry.previewWanted && history.includes(entry))entry.preview.src="data:image/png;base64,"+core.encode(bytes);
+    } catch (_) {} finally {entry.previewLoading=false;}
+  }
 }
 async function deleteResult(entry) {
   try { await entry.file.delete(); } catch (_) {}
+  if(entry.previewFile)try{await entry.previewFile.delete();}catch(_){}
   const index=history.indexOf(entry);
   if(index!==-1)history.splice(index,1);
   $("history").removeChild(entry.card);
@@ -386,7 +442,9 @@ async function deleteResult(entry) {
     if(i!==-1)historyButtons.splice(i,1);
   }
   entry.snapshot=null;
+  entry.previewWanted=false;
   entry.preview.src="";
+  refreshPreviews();
   $("historyCount").textContent=history.length ? "结果 · "+history.length : "结果";
   $("empty").style.display=history.length ? "none" : "block";
   status("");
@@ -417,6 +475,14 @@ async function pastePending(entry) {
   let result;
   try { result = await selectionEdit.paste(entry.file, entry.snapshot); }
   catch (err) { throw new Error("结果已保留，贴回未完成：" + (err && err.message ? err.message : "Photoshop 未提供错误详情") + " 可在对应结果下重试贴回，不会再次调用 API。"); }
+  const original=entry.snapshot;
+  const doc=Array.from(ps.app.documents).find(item=>item.id===original.documentID);
+  if(doc && doc.activeHistoryState)for(const other of history) {
+    if(entry.batchTaskID && other.batchTaskID===entry.batchTaskID && other!==entry && other.snapshot && other.snapshot.documentID===original.documentID && other.snapshot.historyID===original.historyID)
+      other.snapshot.historyID=doc.activeHistoryState.id;
+  }
+  if(doc && doc.activeHistoryState && runninghubTask && entry.batchTaskID===runninghubTask.taskId && runninghubTask.snapshot && runninghubTask.snapshot.historyID===original.historyID)
+    runninghubTask.snapshot.historyID=doc.activeHistoryState.id;
   entry.snapshot = null;
   if (entry.retry) entry.retry.style.display = "none";
   status(result && result.selectionWarning ? "已贴回；原选区未恢复，请重新框选。" : result && result.alreadyPlaced ? "已确认结果在原文档中，无需重复贴回。" : "已贴回。",!!(result && result.selectionWarning));
@@ -432,6 +498,7 @@ async function startUpscale(entry) {
   const options = {resolution, detail:Number($("detail").value)};
   let source = entry && entry.file, snapshot;
   if (!entry) {
+    await refreshSelectionReference();
     if (!upscaleReference) throw new Error("请先使用选区参考、上传图片或粘贴图片，并选择超清对象。");
     source = upscaleReference.file;
     snapshot = validSnapshot(upscaleReference);
@@ -475,6 +542,7 @@ async function editSelection() {
   const apiKey = $("apiKey").value.trim();
   if (!apiKey || /\s/.test(apiKey)) throw new Error("请先填写有效的 API Key。");
   if (!references.length) throw new Error("图像编辑需要参考图，请使用选区参考或上传图片。");
+  await refreshSelectionReference();
   const selectionIndex = references.findIndex(r=>r.snapshot);
   const snapshot = selectionIndex < 0 ? null : validSnapshot(references[selectionIndex]);
   const userPrompt = $("prompt").value.trim();
@@ -529,7 +597,7 @@ async function chooseAdvancedSource(bytes, name, snapshot=null) {
   clearMaskMarks();
   $("inpaintMaskName").textContent="尚未绘制蒙版";
   $("advancedSourceName").textContent = name;
-  try { $("advancedSourcePreview").src = snapshot ? "data:image/" + type + ";base64," + core.encode(bytes) : "data:image/jpeg;base64," + await imageFiles.jpeg(file,320,220000,false); $("advancedMaskStage").style.display = "inline-block"; }
+  try { $("advancedSourcePreview").src = snapshot ? "data:image/" + type + ";base64," + core.encode(bytes) : "data:image/jpeg;base64," + await imageFiles.jpeg(file,320,220000,false); $("advancedMaskStage").style.display = "block"; setTimeout(syncMaskOverlay,0); }
   catch (_) { $("advancedMaskStage").style.display = "none"; }
   if (previous) { try { await previous.file.delete(); } catch (_) {} }
 }
@@ -573,6 +641,20 @@ function renderMaskMarks() {
   clearMaskMarks();
   for(const stroke of inpaintStrokes)for(const point of stroke.points)drawMaskPoint(point,stroke.size);
 }
+function syncMaskOverlay() {
+  const image=$("advancedSourcePreview"),stage=$("advancedMaskStage"),overlay=$("advancedMaskOverlay");
+  if(!image.naturalWidth || !image.naturalHeight || stage.style.display==="none")return;
+  const box=image.getBoundingClientRect(),parent=stage.getBoundingClientRect();
+  if(!box.width||!box.height)return;
+  const innerWidth=Math.max(1,box.width-2),innerHeight=Math.max(1,box.height-2);
+  const scale=Math.min(innerWidth/image.naturalWidth,innerHeight/image.naturalHeight);
+  const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
+  overlay.style.left=(box.left-parent.left+1+(innerWidth-width)/2)+"px";
+  overlay.style.top=(box.top-parent.top+1+(innerHeight-height)/2)+"px";
+  overlay.style.width=width+"px";
+  overlay.style.height=height+"px";
+  renderMaskMarks();
+}
 function maskPointerPoint(event) {
   const rect=$("advancedMaskOverlay").getBoundingClientRect();
   if(!rect.width||!rect.height)return null;
@@ -592,44 +674,67 @@ function paintMask(event) {
   }
   $("inpaintMaskName").textContent="已绘制 "+inpaintStrokes.length+" 笔";
 }
+function chooseLora(name) {
+  selectedLora=name;
+  if (advancedApp) {
+    loraSelections[advancedApp.id]=name;
+    try { window.localStorage.setItem("lora-selected-"+advancedApp.id,name); } catch (_) {}
+  }
+  $("loraAdd").style.display="none";
+  renderLoraNames();
+}
 function renderLoraNames() {
   const host=$("inpaintLoraList");
   while(host.firstChild)host.removeChild(host.firstChild);
-  for(const name of loraNames) {
-    const item=document.createElement("button");
-    item.className=$("inpaintLoraName").value===name?"active":"";
+  for(const name of [...loraNames,"＋ 添加模型…"]) {
+    const item=document.createElement("sp-menu-item");
     item.textContent=name;
-    item.title=name;
-    item.disabled=busy;
-    item.addEventListener("click",()=>{ if(busy)return; $("inpaintLoraName").value=name;renderLoraNames(); });
+    if(name===selectedLora)item.setAttribute("selected","");
     host.appendChild(item);
   }
+  $("loraSelect").selectedIndex=Math.max(0,loraNames.indexOf(selectedLora));
+  $("loraSelect").title=selectedLora;
+  $("inpaintRemoveLora").style.display=selectedLora===lora.DEFAULT || selectedLora===(runninghub.APPS.img2img||{}).defaultLora ? "none":"block";
 }
 function saveLoraName() {
   const name=lora.name($("inpaintLoraName").value);
+  if(!loraNames.includes(name)&&loraNames.length>=31)throw new Error("最多保存 30 个自定义模型，请先删除不再使用的名称。");
   loraNames=lora.save(window.localStorage,[...loraNames,name]);
-  $("inpaintLoraName").value=name;
-  renderLoraNames();
-  status("LoRA 名称已保存在此电脑。");
+  chooseLora(name);
+  status("LoRA 名称已保存。");
 }
 function removeLoraName() {
-  const name=lora.name($("inpaintLoraName").value);
-  if(name===lora.DEFAULT)throw new Error("默认 LoRA 不可删除。");
+  const name=selectedLora;
+  if(name===lora.DEFAULT || name===(runninghub.APPS.img2img||{}).defaultLora)throw new Error("默认 LoRA 不可删除。");
   loraNames=lora.save(window.localStorage,loraNames.filter(item=>item!==name));
-  $("inpaintLoraName").value=lora.DEFAULT;
-  renderLoraNames();
+  for(const id of Object.keys(loraSelections))if(loraSelections[id]===name)delete loraSelections[id];
+  chooseLora(advancedApp.defaultLora || lora.DEFAULT);
   status("已删除该 LoRA 名称。");
 }
 async function startRunninghub() {
   if (!advancedApp) throw new Error("请先选择高级应用。");
-  if (!advancedSource) throw new Error("请先使用选区、上传或粘贴图片。");
+  if (!advancedSource) {
+    if (ps.app.documents.length && ps.app.activeDocument.selection.bounds) await advancedSelection();
+    else throw new Error("请先使用选区、上传或粘贴图片。");
+  }
+  if(advancedSource.snapshot && selectionIsNewer(advancedSource.snapshot)) {
+    const hadPaint=advancedApp.id==="inpaint" && inpaintStrokes.length>0;
+    await advancedSelection();
+    if(hadPaint)throw new Error("当前选区已更新，请在新预览上重新绘制蒙版后提交。");
+  }
+  if ($("loraAdd").style.display==="block") throw new Error("请先保存新模型名称，或取消添加。");
   if (runninghubTask) throw new Error("已有任务待完成，可继续查询原任务。");
   if(advancedApp.id==="inpaint") {
     if(!inpaintStrokes.length)throw new Error("请先在图片上涂抹需要重绘的区域。");
     if(!String($("inpaintPrompt").value||"").trim())throw new Error("请填写局部重绘提示词。");
     const denoise=Number($("inpaintDenoise").value);
     if(!Number.isFinite(denoise)||denoise<.05||denoise>1)throw new Error("降噪强度应在 0.05 至 1 之间。");
-    if($("inpaintUseLora").checked)lora.name($("inpaintLoraName").value);
+    if($("inpaintUseLora").checked)lora.name(selectedLora);
+  }
+  if (advancedApp.loraNode && advancedApp.id!=="inpaint") lora.name(selectedLora);
+  if (advancedApp.id==="img2img") {
+    const denoise=Number($("img2imgDenoise").value);
+    if(!Number.isFinite(denoise)||denoise<.05||denoise>1)throw new Error("降噪强度应在 0.05 至 1 之间。");
   }
   const apiKey = runninghub.key($("rhKey").value);
   const snapshot = advancedSource.snapshot ? validSnapshot(advancedSource,Number($("advancedBlendPercent").value)) : null;
@@ -638,16 +743,16 @@ async function startRunninghub() {
   const startedAt = Date.now();
   status("正在上传图片到 RunningHub…");
   const fileName = await runninghub.upload(apiKey, bytes, advancedSource.type);
-  let inpaintOptions=null;
+  let inpaintOptions={loraName:selectedLora,amount:Number.isInteger($("batchAmount").selectedIndex) ? $("batchAmount").selectedIndex+1 : 1,denoise:Number($("img2imgDenoise").value)};
   if(advancedApp.id==="inpaint") {
     status("正在生成并上传局部重绘蒙版…");
     const maskBytes=maskEditor.encode(bytes,inpaintStrokes);
     if(maskBytes.length>30*1024*1024)throw new Error("蒙版超过 30MB，请缩小输入图像。");
-    inpaintOptions={maskFileName:await runninghub.upload(apiKey,maskBytes,"png"),prompt:String($("inpaintPrompt").value||"").trim(),denoise:Number($("inpaintDenoise").value),loraName:$("inpaintLoraName").value,useLora:!!$("inpaintUseLora").checked};
+    inpaintOptions={maskFileName:await runninghub.upload(apiKey,maskBytes,"png"),prompt:String($("inpaintPrompt").value||"").trim(),denoise:Number($("inpaintDenoise").value),loraName:selectedLora,useLora:!!$("inpaintUseLora").checked};
   }
   status("正在提交" + advancedApp.action + "任务…");
   const taskId = await runninghub.submit(apiKey, advancedApp.id, fileName, inpaintOptions);
-  runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt,prompt:inpaintOptions?inpaintOptions.prompt:""};
+  runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt,prompt:inpaintOptions.prompt||"",completed:new Set(),entries:[]};
   await resumeRunninghub();
 }
 async function resumeRunninghub() {
@@ -661,14 +766,29 @@ async function resumeRunninghub() {
     for (let attempt=0; attempt<120 && Date.now()-started<600000 && !control.cancelled; attempt++) {
       status(task.label + "处理中 · " + Math.floor((Date.now()-task.startedAt)/1000) + " 秒");
       let next;
-      try { next = await runninghub.query(apiKey,task.taskId,task.appId,control.controller.signal); }
+      const receive = async (image,index,total) => {
+        const snapshot=task.snapshot ? {...task.snapshot} : null;
+        const entry=await showResult(image,task.label+(total>1?" · "+(index+1)+" / "+total:""),snapshot,Date.now()-task.startedAt,task.prompt||"",task.appId);
+        entry.batchTaskID=task.taskId;
+        task.entries[index]=entry;
+        // New batches stay above old ones, with their first output first.
+        if(index>0) {
+          const previous=task.entries.slice(0,index).reverse().find(item=>history.includes(item));
+          if(previous)$("history").insertBefore(entry.card,previous.card.nextSibling);
+        }
+        if(entry.retry)entry.retry.textContent="贴回原位";
+      };
+      try { next = await runninghub.query(apiKey,task.taskId,task.appId,control.controller.signal,receive,task.completed); }
       catch (error) { if(control.cancelled)return; if (error.terminal) runninghubTask=null; throw error; }
       if (control.cancelled) return;
       if (next) {
-        const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,task.prompt||"",task.appId);
+        // Compatibility with single-image providers/test adapters.
+        if(next.bytes)await receive(next,0,1);
         runninghubTask=null;
-        if (entry.snapshot) await pastePending(entry);
-        else status(task.label + "完成，可置入当前文档。");
+        const entry=task.entries[0];
+        if (entry && entry.snapshot) {
+          await pastePending(entry);
+        } else status(task.label + "完成，可置入当前文档。");
         return;
       }
       await polling.delay(control,5000);
@@ -695,6 +815,10 @@ async function init() {
       const bytes = await storage.secureStorage.getItem(RHKEY);
       $("rhKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
     } catch (_) {}
+    $("scrollArea").addEventListener("scroll",schedulePreviews);
+    window.addEventListener && window.addEventListener("resize",()=>{schedulePreviews();syncMaskOverlay();});
+    $("advancedSourcePreview").addEventListener("load",syncMaskOverlay);
+    if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncMaskOverlay).observe($("advancedMaskStage"));
     renderAdvancedApps();
     loraNames=lora.load(window.localStorage);
     $("inpaintLoraName").value=lora.DEFAULT;
@@ -713,7 +837,14 @@ async function init() {
     $("advancedPaste").addEventListener("click", () => guarded(advancedPaste));
     $("inpaintSaveLora").addEventListener("click",()=>guarded(saveLoraName));
     $("inpaintRemoveLora").addEventListener("click",()=>guarded(removeLoraName));
-    $("inpaintLoraName").addEventListener("input",renderLoraNames);
+    $("loraSelect").addEventListener("change",()=>{
+      if(busy)return;
+      const index=$("loraSelect").selectedIndex;
+      if(index===loraNames.length) {
+        $("loraAdd").style.display="block";$("inpaintLoraName").value="";
+      } else if(loraNames[index])chooseLora(loraNames[index]);
+    });
+    $("loraCancel").addEventListener("click",()=>{if(!busy)chooseLora(selectedLora);});
     $("inpaintUndo").addEventListener("click",()=>{if(busy||!inpaintStrokes.length)return;inpaintStrokes.pop();renderMaskMarks();$("inpaintMaskName").textContent=inpaintStrokes.length?"已绘制 "+inpaintStrokes.length+" 笔":"尚未绘制蒙版";});
     $("inpaintClear").addEventListener("click",()=>{if(busy)return;inpaintStrokes=[];renderMaskMarks();$("inpaintMaskName").textContent="尚未绘制蒙版";});
     $("advancedMaskOverlay").addEventListener("pointerdown",event=>{
@@ -802,5 +933,6 @@ function mountPanel(rootNode) {
 }
 entrypoints.setup({ panels: { arkCanvas: {
   create: mountPanel,
-  show: async rootNode => { mountPanel(rootNode); await init(); }
+  show: async rootNode => { mountPanel(rootNode); await init(); refreshPreviews(); },
+  hide: () => { for(const entry of history){entry.previewWanted=false;entry.preview.src="";} }
 } } });

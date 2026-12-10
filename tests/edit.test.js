@@ -10,7 +10,8 @@ test("selection is clipped to canvas with original offsets retained", () => {
   assert.equal(g.width,300); assert.equal(g.height,180);
 });
 test("invalid selection geometry and transition percentages are rejected", () => {
-  for (const percent of [-5,14,26,75,NaN]) assert.throws(() => logic.geometry({left:0,top:0,right:100,bottom:100},100,100,percent));
+  for (const percent of [-1,70.5,71,NaN]) assert.throws(() => logic.geometry({left:0,top:0,right:100,bottom:100},100,100,percent));
+  assert.equal(logic.geometry({left:0,top:0,right:100,bottom:100},100,100,1).percent,1);
   assert.throws(() => logic.geometry(null,100,100,20));
   assert.equal(logic.geometry({left:0,top:0,right:5000,bottom:5000},5000,5000,20).width,5000);
   assert.throws(() => logic.geometry({left:0,top:0,right:1000,bottom:16},1000,1000,20));
@@ -69,7 +70,7 @@ function hostFixture(failMask=false,legacyFrame=false) {
   }};
   const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{localFileSystem:{createSessionToken(){return "original-file";}}}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");throw new Error(name);}};
   vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
-  return {edit:sandbox.module.exports,calls,doc,snapshot:{documentID:1,documentWidth:400,documentHeight:300,historyID:4,width:100,height:80,percent:20,bounds:{left:30,top:40}}};
+  return {ps,edit:sandbox.module.exports,calls,doc,snapshot:{documentID:1,documentWidth:400,documentHeight:300,historyID:4,width:100,height:80,percent:20,bounds:{left:30,top:40}}};
 }
 test("embeds original smart object, transforms to crop and restores selection in one history step",async()=>{
   const f=hostFixture();await f.edit.paste({},f.snapshot);
@@ -230,4 +231,44 @@ test("read-only snapshot rejects a selection changed while Photoshop was reading
  const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor.js");throw new Error(name);}};
  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
  await assert.rejects(sandbox.module.exports.capture(20),/读取选区期间原文档或选区发生变化/);
+});
+
+
+test("layer scope excludes siblings above the anchor and preserves its ancestor groups",()=>{
+ const f=hostFixture();
+ const layers=[{id:9},{id:8,layers:[{id:7},{id:6},{id:5}]},{id:4}];
+ const scope=f.edit.layerScope(layers,6);
+ assert.equal(scope.anchor.id,6);
+ assert.deepEqual(Array.from(scope.above,l=>l.id),[9,7]);
+ assert.equal(f.edit.layerScope(layers,99),null);
+});
+
+test("paste locates the captured layer inside a group instead of moving to document top",async()=>{
+ const f=hostFixture(),anchor={id:20};
+ f.doc.layers=[{id:30},{id:21,layers:[anchor]}];
+ f.snapshot.anchorLayerID=20;
+ let moved;
+ f.doc.activeLayers[0].move=async target=>{moved=target;};
+ // Fixture normally only needs transform constants.
+ const file=fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8");
+ assert.ok(file.includes("PLACEBEFORE"));
+ // Add constants via fixture below.
+ f.ps.constants.ElementPlacement={PLACEBEFORE:"before"};
+ await f.edit.paste({},f.snapshot);
+ assert.equal(moved,anchor);
+ assert.ok(f.calls.some(c=>c[0]==="select" && c[1]._target[0]._id===20));
+});
+
+test("scoped capture restores upper-layer visibility and history on success and on failure",async()=>{
+ for(const fail of [false,true]) {
+  const upper={id:3,visible:true},anchor={id:2,visible:true},lower={id:1,visible:true};
+  const doc={id:1,width:100,height:100,mode:"rgb",activeHistoryState:{id:4},activeLayers:[anchor],layers:[upper,anchor,lower],selection:{solid:true,bounds:{left:0,top:0,right:100,bottom:100}}};
+  let rolledBack=false;
+  const ps={app:{documents:[doc],activeDocument:doc},constants:{DocumentMode:{RGB:"rgb"}},core:{async executeAsModal(fn){await fn({hostControl:{async suspendHistory(){return 1;},async resumeHistory(id,commit){assert.equal(commit,false);upper.visible=true;doc.activeHistoryState.id=4;rolledBack=true;}}});}},action:{async batchPlay(items){assert.equal(items[0].null[0]._id,3);upper.visible=false;doc.activeHistoryState.id=5;return [{}];}},imaging:{async getPixels(){assert.equal(upper.visible,false);assert.equal(anchor.visible,true);assert.equal(lower.visible,true);if(fail)throw new Error("read failed");return{imageData:{width:100,height:100,dispose(){}}};},async encodeImageData(){return "/9j/";}}};
+  const sandbox={module:{exports:{}},require(name){if(name==="photoshop")return ps;if(name==="uxp")return{storage:{}};if(name==="./edit-core.js")return logic;if(name==="./mask-editor.js")return require("../plugin/mask-editor");throw new Error(name);}};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/selection-edit.js"),"utf8"),sandbox);
+  if(fail)await assert.rejects(sandbox.module.exports.capture(20));
+  else {const snap=await sandbox.module.exports.capture(20);assert.equal(snap.anchorLayerID,2);assert.equal(snap.historyID,4);}
+  assert.equal(upper.visible,true);assert.equal(rolledBack,true);
+ }
 });

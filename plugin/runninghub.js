@@ -25,7 +25,14 @@ const APPS = Object.freeze({
     action: "高清放大",
     route: "workflow/2068164749141037057",
     inputNode: "136",
+    loraNode: "18",
     outputNode: "101"
+  }),
+  img2img: Object.freeze({
+    id: "img2img", name: "FLUX 图生图", action: "图生图",
+    route: "workflow/2094665887809892353", inputNode: "13",
+    loraNode: "12", amountNode: "18", denoiseNode: "1", outputNode: "3",
+    defaultLora: "F.1 Asian Girl亚洲人像_v1.0.safetensors"
   }),
   inpaint: Object.freeze({
     id: "inpaint",
@@ -101,9 +108,25 @@ function inpaintNodes(selected, fileName, options) {
     {nodeId:selected.switchNode,fieldName:"select",fieldValue:options.useLora === false ? 2 : 1}
   ];
 }
+function workflowNodes(selected, fileName, options = {}) {
+  if (selected.id === "inpaint") return inpaintNodes(selected,fileName,options);
+  const nodes = [{nodeId:selected.inputNode,fieldName:"image",fieldValue:fileName}];
+  if (selected.loraNode) nodes.push({nodeId:selected.loraNode,fieldName:"lora_name",fieldValue:require("./lora.js").name(options.loraName || selected.defaultLora || require("./lora.js").DEFAULT)});
+  if (selected.amountNode) {
+    const amount = Number(options.amount === undefined ? 1 : options.amount);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 4) throw new Error("生成数量须为 1、2、3 或 4 张。 ");
+    nodes.push({nodeId:selected.amountNode,fieldName:"amount",fieldValue:amount});
+  }
+  if (selected.denoiseNode) {
+    const denoise = Number(options.denoise === undefined ? 0.67 : options.denoise);
+    if (!Number.isFinite(denoise) || denoise < 0.05 || denoise > 1) throw new Error("降噪强度须在 0.05 至 1 之间。");
+    nodes.push({nodeId:selected.denoiseNode,fieldName:"denoise",fieldValue:denoise});
+  }
+  return nodes;
+}
 async function submit(apiKey, appId, fileName, options) {
   const selected = app(appId);
-  const nodes = appId === "inpaint" ? inpaintNodes(selected,fileName,options) : [{nodeId:selected.inputNode,fieldName:"image",fieldValue:fileName}];
+  const nodes = workflowNodes(selected,fileName,options || {});
   const body = {nodeInfoList:nodes,instanceType:"default",usePersonalQueue:false};
   const response = await request(API + "/run/" + selected.route, {method:"POST", headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify(body)});
   const result = await json(response, "提交任务");
@@ -117,14 +140,33 @@ function resultURL(value) {
   if (url.protocol !== "https:" || !(host.endsWith(".myqcloud.com") || host.endsWith(".tos-cn-beijing.volces.com"))) throw new Error("RunningHub 结果地址不在允许的图片服务域名内。");
   return url.toString();
 }
-async function query(apiKey, taskId, appId, signal) {
+async function query(apiKey, taskId, appId, signal, onImage, completed = new Set()) {
   const selected = app(appId);
   const response = await request(API + "/query", {method:"POST",headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify({taskId})},signal);
   const result = await json(response, "查询任务");
   if (result.status === "FAILED") { const error = new Error(result.errorMessage || "RunningHub 任务失败。"); error.terminal = true; throw error; }
   if (result.status !== "SUCCESS") return null;
-  const item = (result.results || []).find(entry => String(entry.nodeId) === selected.outputNode && /^(png|jpg|jpeg)$/i.test(entry.outputType || ""));
-  if (!item) { const error = new Error("任务完成，但未找到图片结果。"); error.terminal = true; throw error; }
+  const items = (result.results || []).filter(entry => String(entry.nodeId) === selected.outputNode && /^(png|jpg|jpeg)$/i.test(entry.outputType || ""));
+  if (!items.length) { const error = new Error("任务完成，但未找到图片结果。"); error.terminal = true; throw error; }
+  // Sequential download + persistence keeps only one original in JS memory.
+  // On retry, skip outputs already saved by this task, preserving API order.
+  if (onImage) {
+    for (let index=0; index<items.length; index++) {
+      if (completed.has(index)) continue;
+      const image = await download(items[index],signal);
+      await onImage(image,index,items.length);
+      completed.add(index);
+    }
+    return {count:items.length};
+  }
+  if (selected.amountNode) {
+    const images=[];
+    for (const item of items) images.push(await download(item,signal));
+    return images;
+  }
+  return download(items[0],signal);
+}
+async function download(item, signal) {
   const image = await request(resultURL(item.url),{},signal);
   if (!image.ok) throw new Error("下载放大结果失败（HTTP " + image.status + "）。可继续查询原任务。");
   const contentLength = Number(image.headers && image.headers.get("content-length"));
@@ -134,4 +176,4 @@ async function query(apiKey, taskId, appId, signal) {
   const type = require("./core.js").imageType(bytes);
   return {bytes,type};
 }
-module.exports = {APPS, key, app, upload, submit, query, resultURL, inpaintNodes};
+module.exports = {APPS, key, app, upload, submit, query, resultURL, inpaintNodes, workflowNodes};

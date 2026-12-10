@@ -24,7 +24,7 @@
     <sp-textarea id="prompt" placeholder="例如：保持图1背景不变，参考图2的车辆细节修复图1车身。"></sp-textarea>
   </div>
   <div id="editOptions" class="group" style="display:none">
-    <sp-slider id="blendPercent" min="0" max="70" step="5" value="20" value-label="%"><sp-label slot="label">贴回边缘过渡</sp-label></sp-slider>
+    <sp-slider id="blendPercent" min="0" max="70" step="1" value="20" value-label="%"><sp-label slot="label">贴回边缘过渡</sp-label></sp-slider>
   </div>
   <div id="backgroundOptions" style="display:none"><sp-checkbox id="transparent">透明背景</sp-checkbox></div>
   <div id="upscaleOptions" class="group" style="display:none">
@@ -51,17 +51,27 @@
         <sp-textarea id="inpaintPrompt" placeholder="描述需要修改的内容"></sp-textarea>
         <sp-slider id="inpaintDenoise" min="0.05" max="1" step="0.05" value="0.4"><sp-label slot="label">降噪强度</sp-label></sp-slider>
         <div class="sectionHeading"><div class="sectionTitle">重绘蒙版</div><div class="hint">涂黑处修改</div></div>
-        <sp-slider id="inpaintBrush" min="1" max="30" step="1" value="8"><sp-label slot="label">画笔大小</sp-label></sp-slider>
+        <sp-slider id="inpaintBrush" min="1" max="30" step="1" value="15"><sp-label slot="label">画笔大小</sp-label></sp-slider>
         <div class="advancedSources"><button id="inpaintUndo">撤销笔画</button><button id="inpaintClear">清空笔画</button></div>
         <div id="inpaintMaskName" class="hint">尚未绘制蒙版</div>
-        <sp-checkbox id="inpaintUseLora" checked>使用 LoRA</sp-checkbox>
-        <div class="fieldLabel">LoRA 文件名</div>
-        <sp-textfield id="inpaintLoraName" aria-label="LoRA 文件名" placeholder="模型文件名.safetensors"></sp-textfield>
-        <div class="advancedSources"><button id="inpaintSaveLora">保存名称</button><button id="inpaintRemoveLora">删除所选名称</button></div>
-        <div id="inpaintLoraList" class="loraList"></div>
-        <div class="hint">自定义名称需对应 RunningHub 工作流环境中可用的模型。</div>
       </div>
-      <div class="group"><sp-slider id="advancedBlendPercent" min="0" max="70" step="5" value="20" value-label="%"><sp-label id="advancedBlendLabel" slot="label">贴回边缘过渡</sp-label></sp-slider></div>
+      <div id="loraOptions" class="group" style="display:none">
+        <label id="loraToggle" class="loraToggle"><input id="inpaintUseLora" type="checkbox" checked><span>使用 LoRA</span></label>
+        <div class="loraHeading"><label for="loraSelect">LoRA 模型</label><span class="helpIcon" tabindex="0" aria-label="支持自定义模型添加，请输入文件名称" title="支持自定义模型添加，请输入文件名称">?</span></div>
+        <div class="loraSelectWrap"><sp-dropdown id="loraSelect" size="m"><sp-menu id="inpaintLoraList" slot="options"></sp-menu></sp-dropdown></div>
+        <div id="loraAdd" style="display:none">
+          <sp-textfield id="inpaintLoraName" aria-label="LoRA 文件名" placeholder="模型文件名.safetensors"></sp-textfield>
+          <div class="advancedSources"><button id="inpaintSaveLora">确认保存</button><button id="loraCancel">取消</button></div>
+          <div class="hint">填写 RunningHub 工作流环境中可用的模型文件名。</div>
+        </div>
+        <button id="inpaintRemoveLora" class="small">删除所选模型</button>
+      </div>
+      <div id="batchOptions" class="group" style="display:none">
+        <label for="batchAmount">生成数量</label>
+        <sp-dropdown id="batchAmount" size="m"><sp-menu slot="options"><sp-menu-item selected>1</sp-menu-item><sp-menu-item>2</sp-menu-item><sp-menu-item>3</sp-menu-item><sp-menu-item>4</sp-menu-item></sp-menu></sp-dropdown>
+      </div>
+      <div id="img2imgOptions" class="group" style="display:none"><sp-slider id="img2imgDenoise" min="0.05" max="1" step="0.01" value="0.67"><sp-label slot="label">降噪强度</sp-label></sp-slider></div>
+      <div class="group"><sp-slider id="advancedBlendPercent" min="0" max="70" step="1" value="20" value-label="%"><sp-label id="advancedBlendLabel" slot="label">贴回边缘过渡</sp-label></sp-slider></div>
       <button id="advancedRun" class="primary wide">开始放大降噪</button>
       <button id="advancedResume" class="wide" style="display:none">继续查询任务</button>
       <button id="advancedDiscard" class="wide" style="display:none">停止查询</button>
@@ -76,5 +86,5 @@
     <span id="updateMessage"></span>
     <button id="openRelease" class="small">查看更新与安装</button>
   </div>
-  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.14</span></div>
+  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.17</span></div>
 </div></div><script src="main.js"></script></body></html>
