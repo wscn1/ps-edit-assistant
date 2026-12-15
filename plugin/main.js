@@ -15,6 +15,8 @@ const maskEditor = require("./mask-editor.js");
 const polling = require("./polling.js");
 const updates = require("./updates.js");
 const pluginVersion = require("./manifest.json").version;
+const promptPanel = require("./prompt-panel.js");
+let library;
 const history = [];
 let upscaleReference = null;
 let referenceButtons = [];
@@ -28,7 +30,7 @@ const KEY = "ark-api-key";
 const $ = id => document.getElementById(id);
 let references = [];
 let busy = false;
-let initialized = false;
+let initialization;
 let mode = "edit";
 let accountOpen = false;
 let advancedOpen = false;
@@ -396,6 +398,7 @@ async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceM
   if (snapshot) {
     entry.retry = button(row,"重试贴回",()=>pastePending(entry));
   }
+  if (prompt) button(row,"收藏提示词",()=>library.fromResult(entry.prompt,entry.sourceMode));
   button(row,"删除",()=>deleteResult(entry));
   entry.buttons = historyButtons.slice(firstButton); if (entry.reuse) entry.buttons.push(entry.reuse);
   $("history").insertBefore(card,$("history").firstChild);
@@ -796,9 +799,15 @@ async function resumeRunninghub() {
     if (!control.cancelled) status("任务仍在处理，可继续查询原任务，不会重复提交。",true);
   } finally { if (pollControl === control) pollControl = null; }
 }
-async function init() {
-  if (initialized) return;
-  initialized = true;
+function init() {
+  if (!initialization) initialization=initializePanel();
+  return initialization;
+}
+function promptMode() {
+  if (advancedOpen) return advancedApp && advancedApp.id==="inpaint" ? "inpaint" : null;
+  return mode==="upscale" ? null : mode;
+}
+async function initializePanel() {
   setBusy(true);
   try {
     try { await cleanupStaleResults(); } catch (_) {}
@@ -921,6 +930,8 @@ async function init() {
     $("addReference").addEventListener("click", () => guarded(pickReferences));
     $("clearReference").addEventListener("click", () => { if (!busy) { const removed=references; references = []; removed.forEach(ref=>ref.file.delete().catch(()=>{})); referenceState(); setBusy(false); } });
     $("run").addEventListener("click", () => guarded(runWithSelection));
+    library = await promptPanel.mount({document,fs,status,isBusy:()=>busy,getMode:promptMode,
+      prefs:window.localStorage});
   } finally { setBusy(false); setMode("edit"); }
 }
 function mountPanel(rootNode) {

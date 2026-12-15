@@ -20,7 +20,7 @@
     <div id="references"></div>
   </div>
   <div id="promptArea">
-    <label for="prompt">提示词</label>
+    <div id="promptLibrary" class="promptLibrary"></div>
     <sp-textarea id="prompt" placeholder="例如：保持图1背景不变，参考图2的车辆细节修复图1车身。"></sp-textarea>
   </div>
   <div id="editOptions" class="group" style="display:none">
@@ -47,7 +47,7 @@
         <div id="advancedMaskStage" class="advancedMaskStage" style="display:none"><img id="advancedSourcePreview" class="advancedSourcePreview" alt="当前输入图片"><div id="advancedMaskOverlay" class="advancedMaskOverlay" aria-label="局部重绘画笔区域"></div></div>
       </div>
       <div id="inpaintOptions" class="group" style="display:none">
-        <label for="inpaintPrompt">重绘提示词</label>
+        <div id="inpaintPromptLibrary" class="promptLibrary"></div>
         <sp-textarea id="inpaintPrompt" placeholder="描述需要修改的内容"></sp-textarea>
         <sp-slider id="inpaintDenoise" min="0.05" max="1" step="0.05" value="0.4"><sp-label slot="label">降噪强度</sp-label></sp-slider>
         <div class="sectionHeading"><div class="sectionTitle">重绘蒙版</div><div class="hint">涂黑处修改</div></div>
@@ -85,5 +85,7 @@
     <span id="updateMessage"></span>
     <button id="openRelease" class="small">查看更新与安装</button>
   </div>
-  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.21</span></div>
-</div></div><script src="main.js"></script></body></html>
+  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.24</span></div>
+</div></div>
+<dialog id="promptDialog"></dialog>
+<script src="main.js"></script></body></html>

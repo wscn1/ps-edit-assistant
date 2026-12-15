@@ -106,3 +106,36 @@ sp-dropdown{display:block;width:100%;max-width:100%;min-width:0;margin:5px 0 8px
 .loraSelectWrap sp-dropdown{margin:0 0 8px;}
 #inpaintLoraList sp-menu-item{max-width:100%;overflow:hidden;text-overflow:ellipsis;}
 #loraAdd{margin-top:8px;}
+
+/* Fixed controls in Photoshop's narrow dock. The library lives in a native modal. */
+.promptLibrary{display:block;width:100%;min-width:0;}
+.plBar,.plActions{display:flex;flex-direction:row;align-items:center;flex-wrap:nowrap;width:100%;flex-shrink:0;}
+.plBar .plTitle{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.plBar button.small{margin-left:5px;padding:0 8px;}
+.promptLibrary .plBar button.small{width:48px;min-width:42px;padding:0 4px;}
+#promptDialog{padding:0;margin:auto;overflow:hidden;background:var(--uxp-host-background-color);color:var(--uxp-host-text-color);font-family:"SimHei","Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Heiti SC";font-size:var(--uxp-host-font-size,12px);line-height:18px;}
+.plLayout,.plForm{display:flex;width:100%;height:100%;min-height:0;overflow:auto;}
+.plLayout{flex-direction:row;padding:12px 16px 14px 12px;}
+.plNav{display:block;flex:0 0 136px;overflow:auto;padding-right:10px;margin-right:16px;border-right:1px solid var(--uxp-host-border-color);}
+.plNav .plMenu{display:block;cursor:pointer;height:25px;line-height:25px;padding:0 9px;border-radius:4px;white-space:nowrap;}
+.plMenu:hover,.plMenu:focus{background:var(--uxp-host-widget-hover-background-color);}
+.plNav .plChosen{background:rgba(60,140,235,.25);border-left:2px solid #4b9cff;padding-left:7px;}
+.plSection{padding:7px 0 3px 8px;font-weight:bold;}
+.plContent{display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:390px;}
+.plContent sp-textfield{margin:0 0 7px;flex-shrink:0;}
+.plNote,.plError{display:block;min-height:20px;overflow-wrap:anywhere;flex-shrink:0;}
+.plError{color:#f08072;}
+.plGrid{display:flex;flex-direction:row;align-content:flex-start;flex-wrap:wrap;flex:1 1 0;min-height:90px;overflow:auto;margin:4px 0 8px;}
+.plGrid button.plTile{flex:0 0 48%;width:48%;min-width:0;height:30px;margin:0 2% 5px 0;overflow:hidden;text-overflow:ellipsis;border-radius:4px;}
+.plGrid .plTile.active{background:rgba(60,140,235,.2);border-color:#4b9cff;}
+.plDetail{display:block;flex-shrink:0;border-top:1px solid var(--uxp-host-border-color);padding-top:8px;}
+.plDetail .plTitle{font-weight:bold;}
+.plBar .plMinor{background:transparent;border-color:transparent;color:var(--uxp-host-text-color-secondary);}
+.plBar .plMinor:hover{background:var(--uxp-host-widget-hover-background-color);color:var(--uxp-host-text-color);}
+.plPreview{display:block;white-space:pre-wrap;overflow-wrap:anywhere;height:78px;overflow:auto;margin:4px 0 8px;line-height:19px;}
+.plActions{justify-content:flex-end;margin-top:6px;}
+.plActions button.small{margin-left:7px;min-width:68px;height:28px;padding:0 14px;border-radius:5px;}
+.plForm{flex-direction:column;padding:14px 18px 16px;}
+.plForm .plLabel{flex-shrink:0;margin-bottom:4px;}
+.plForm sp-textfield{margin:0 0 10px;flex-shrink:0;}
+.plForm sp-textarea{flex:1 1 100px;min-height:84px;margin:0 0 7px;}

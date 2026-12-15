@@ -5,9 +5,15 @@ const vm = require("node:vm");
 const core = require("../plugin/core.js");
 const config = require("../plugin/config.js");
 const html = fs.readFileSync(require.resolve("../plugin/index.html"),"utf8");
-function fixture() {
-  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{left:0,top:0,right:200,bottom:200,width:200,height:200};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){c.parent=this;this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c,before){if(c.parent)c.parent.removeChild(c);const at=before?this.children.indexOf(before):this.children.length;c.parent=this;this.children.splice(at<0?this.children.length:at,0,c);},get nextSibling(){return this.parent?this.parent.children[this.parent.children.indexOf(this)+1]||null:null;},get firstChild(){return this.children[0]||null;}};}
+function fixture({preferences=new Map(),failShow=false}={}) {
+  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{left:0,top:0,right:200,bottom:200,width:200,height:200};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){c.parentNode=this;c.parent=this;this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c,before){if(c.parent)c.parent.removeChild(c);const at=before?this.children.indexOf(before):this.children.length;c.parent=this;this.children.splice(at<0?this.children.length:at,0,c);},get nextSibling(){return this.parent?this.parent.children[this.parent.children.indexOf(this)+1]||null:null;},get firstChild(){return this.children[0]||null;}};}
   const nodes={}; for(const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=node();
+  const dialog=nodes.promptDialog;
+  dialog.uxpShowModal=options=>{
+    if(failShow){failShow=false;throw Error("disabled");}
+    dialog.open=true;dialog.options=options;
+    return new Promise(resolve=>{dialog.close=value=>{dialog.open=false;resolve(value);};});
+  };
   const windowListeners={};
   nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;nodes.inpaintDenoise.value=.4;nodes.img2imgDenoise.value=.67;nodes.inpaintBrush.value=15;nodes.inpaintUseLora.checked=true;
   let crownDrawn=false,updateChecks=0;
@@ -15,14 +21,19 @@ function fixture() {
   let batchCount=1,rhSubmitCount=0,rhOptions;let setup,request,count=0,submitCount=0,queryCount=0,failQuery=false,pasted=0,advancedSubmitted=null,holdQuery=null;const captures=[],pastePercents=[],events=[];
   const files=[],saved=[],uploads=[],secrets=new Map([["ark-api-key","key"],["cv-upscale-api-key","key"],["runninghub-api-key","key"]]);let clip={"text/plain":"text"},nativePasteBytes=null;
   const psDoc={id:1,width:100,height:100,activeHistoryState:{id:1},selection:{bounds:null}};
+  const promptFiles=new Map();
   const modules={
-    uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getFileForOpening(options){return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(name){if(!secrets.has(name))throw new Error("missing");return new Uint8Array(Array.from(secrets.get(name)).map(c=>c.charCodeAt(0)));},async setItem(name,value){secrets.set(name,value);},async removeItem(name){secrets.delete(name);}}},entrypoints:{setup(v){setup=v;}},shell:{async openExternal(){return "";}}},
+    uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getDataFolder(){return {
+      async getEntries(){return [...promptFiles.values()];},
+      async createFile(name){const file={name,async write(raw){this.raw=raw;},async read(){return this.raw;}};promptFiles.set(name,file);return file;}
+    };},async getFileForOpening(options){return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(name){if(!secrets.has(name))throw new Error("missing");return new Uint8Array(Array.from(secrets.get(name)).map(c=>c.charCodeAt(0)));},async setItem(name,value){secrets.set(name,value);},async removeItem(name){secrets.delete(name);}}},entrypoints:{setup(v){setup=v;}},shell:{async openExternal(){return "";}}},
+    "./prompt-panel.js":require("../plugin/prompt-panel.js"),
     photoshop:{app:{documents:[psDoc],activeDocument:psDoc}},"./core.js":{...core,async generate(key,body){assert.equal(key,"key");request=body;return {bytes:new Uint8Array([++count]),type:"png",size:"2048x2048"};}},
     "./polling.js":require("../plugin/polling.js"),"./config.js":config,"./updates.js":{async checkLatest(){updateChecks++;return {available:true,version:"0.8.6",url:"https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.6"};}},"./manifest.json":require("../plugin/manifest.json"),"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,historyID:psDoc.activeHistoryState.id,bounds:psDoc.selection.bounds||{left:0,top:0,right:100,bottom:100},image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){events.push("paste");pasted++;pastePercents.push(snapshot.percent);}},
     "./preview.js":{thumbnail(bytes){return {bytes:new Uint8Array([137,80,78,71,...bytes]),width:100,height:80};}},"./clipboard.js":require("../plugin/clipboard.js"),"./lora.js":require("../plugin/lora.js"),"./mask-editor.js":{point:require("../plugin/mask-editor.js").point,encode(){return new Uint8Array([137,80,78,71,13,10,26,10]);}},"./image-files.js":{INPUT_EXTENSIONS:["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"],async readInput(file){return new Uint8Array(await file.read());},async jpeg(file){events.push("preview");return "preview-"+file.bytes[0];},async pasteClipboard(){if(!nativePasteBytes)throw new Error("no image");return{async read(){return nativePasteBytes;},async delete(){}};}},"./upscale.js":{body(image,resolution,scale){return{image,resolution,scale};},async submit(key,body){submitCount++;request=body;return"task-1";},async query(){queryCount++;if(holdQuery)return await holdQuery.promise;if(failQuery){failQuery=false;throw new Error("offline");}return{bytes:new Uint8Array([99]),type:"png"};}},
     "./runninghub.js":{APPS:require("../plugin/runninghub.js").APPS,app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name,options){rhSubmitCount++;rhOptions=options;batchCount=id==="img2img"?options.amount:1;advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(_key,_task,_app,_signal,receive,completed){for(let i=0;i<batchCount;i++){if(completed.has(i))continue;await receive({bytes:new Uint8Array([98+i]),type:"png"},i,batchCount);completed.add(i);}return {count:batchCount};}}
   };
-  const preferences=new Map();
+
   vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},window:{addEventListener(k,fn){windowListeners[k]=fn;},localStorage:{getItem(key){return preferences.get(key)||null;},setItem(key,value){preferences.set(key,value);}}},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
   return{rhSubmitCount:()=>rhSubmitCount,rhOptions:()=>rhOptions,nodes,windowListeners,files,saved,uploads,captures,pastePercents,events,crownDrawn:()=>crownDrawn,updateChecks:()=>updateChecks,select(bounds={left:0,top:0,right:100,bottom:100}){psDoc.selection.bounds=bounds;},changeSelection(bounds){psDoc.selection.bounds=bounds;psDoc.activeHistoryState={id:psDoc.activeHistoryState.id+1};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
 }
@@ -360,4 +371,86 @@ test("inpaint opens current selection for painting and clears strokes if selecti
  assert.equal(f.captures.length,2);
  assert.equal(f.rhSubmitCount(),0);
  assert.match(f.nodes.status.textContent,/重新绘制蒙版/);
+});
+
+function libraryNodes(root) {
+  return [root,...root.children.flatMap(libraryNodes)];
+}
+function libraryClick(root,text) {
+  const n=libraryNodes(root).find(n=>n.textContent===text && n.listeners.click);
+  assert.ok(n,text);
+  return n.listeners.click();
+}
+function openLibrary(f,id="prompt",action="词库") {
+ const pending=libraryClick(f.nodes[id+"Library"],action);
+ assert.ok(f.nodes.promptDialog.open);
+ return pending;
+}
+test("only a compact text toolbar remains, with one native modal and no IPC",async()=>{
+ const manifest=require("../plugin/manifest.json");
+ assert.deepEqual(manifest.entrypoints.map(p=>p.id),["arkCanvas"]);
+ assert.equal(manifest.requiredPermissions.ipc,undefined);
+ const f=fixture();await f.show();
+ for(const root of [f.nodes.promptLibrary,f.nodes.inpaintPromptLibrary]){
+   assert.deepEqual(libraryNodes(root).filter(n=>n.listeners.click).map(n=>n.textContent),["保存","词库"]);
+   assert.equal(root.children.length,1);
+ }
+ f.nodes.prompt.value="草稿";
+ const pending=openLibrary(f),dialog=f.nodes.promptDialog;
+ assert.equal(dialog.options.title,"提示词库");
+ assert.doesNotMatch(libraryNodes(dialog).map(n=>n.textContent).join(""),/导入|导出|☆|★/);
+ await libraryClick(dialog,"车漆与反射");await libraryClick(dialog,"车漆改色");
+ await libraryClick(dialog,"取消");await pending;
+ assert.equal(f.nodes.prompt.value,"草稿");assert.equal(dialog.children.length,0);
+});
+test("car templates validate parameters and append-only prompts preserve previous text",async()=>{
+ const f=fixture();await f.show();const root=f.nodes.promptDialog,click=text=>libraryClick(root,text);
+ f.nodes.prompt.value="草稿";
+ let pending=openLibrary(f);
+ await click("车漆与反射");await click("车漆改色");await click("填入提示词");
+ assert.equal(f.nodes.prompt.value,"草稿");assert.ok(root.open);
+ const param=libraryNodes(root).find(n=>n.placeholder==="例如 深海蓝金属漆");
+ param.value="墨绿色珠光漆";param.listeners.input();
+ await click("填入提示词");await pending;
+ assert.match(f.nodes.prompt.value,/墨绿色珠光漆/);
+ pending=openLibrary(f);
+ await click("汽车辅助指令");await click("锁定车型");await click("追加指令");await pending;
+ assert.match(f.nodes.prompt.value,/墨绿色珠光漆.*\n.*年款/);
+ assert.equal(f.nodes.inpaintPrompt.value,"");assert.equal(f.request(),undefined);
+});
+test("small save dialog, personal edit, favorite and result routes keep original prompts",async()=>{
+ const f=fixture();await f.show();const root=f.nodes.promptDialog,click=text=>libraryClick(root,text);
+ f.nodes.prompt.value="固定指令";let pending=openLibrary(f,"prompt","保存");
+ assert.equal(root.options.title,"保存提示词");await click("保存");await pending;
+ assert.equal(f.nodes.promptLibrary.children.length,1);
+ pending=openLibrary(f);await click("我的提示词");await click("固定指令");await click("编辑");
+ libraryNodes(root).find(n=>n.placeholder==="取一个方便查找的名称").value="新名称";
+ await click("保存");await click("新名称");await click("取消收藏");await click("收藏");await click("取消");await pending;
+ await gen(f);f.nodes.prompt.value="另一条";
+ await action(f.nodes.history.children[0],"收藏提示词");
+ pending=openLibrary(f);await click("我的收藏");await click("test");await click("test");await pending;
+ assert.equal(f.nodes.prompt.value,"test");assert.equal(f.nodes.history.children.length,1);
+ f.nodes.advancedToggle.listeners.click();await f.nodes.advancedList.children.find(b=>b.appId==="inpaint").listeners.click();
+ pending=openLibrary(f,"inpaintPrompt");
+ await click("人像精修");await click("自然磨皮");await click("填入提示词");await pending;
+ assert.match(f.nodes.inpaintPrompt.value,/毛孔/);assert.equal(f.nodes.prompt.value,"test");
+});
+test("search covers all groups and the selected category survives a reopened session",async()=>{
+ const preferences=new Map(),f=fixture({preferences});await f.show();
+ const root=f.nodes.promptDialog,pending=openLibrary(f);
+ await libraryClick(root,"画面修复");
+ const search=libraryNodes(root).find(n=>n.placeholder==="搜索全部提示词或分类");
+ search.value="胎肩花纹";search.listeners.input();
+ assert.ok(libraryNodes(root).some(n=>n.textContent==="轮胎精修"));
+ root.close("reasonCanceled");await pending;
+ const reopened=fixture({preferences});await reopened.show();const again=openLibrary(reopened);
+ assert.ok(libraryNodes(reopened.nodes.promptDialog).some(n=>n.textContent==="老照片修复"));
+ reopened.nodes.promptDialog.close();await again;
+});
+test("failed dialog opening keeps input and allows a retry",async()=>{
+ const f=fixture({failShow:true});await f.show();f.nodes.prompt.value="保留输入";
+ await libraryClick(f.nodes.promptLibrary,"词库");
+ assert.match(f.nodes.status.textContent,/disabled/);
+ assert.equal(f.nodes.prompt.value,"保留输入");
+ const pending=openLibrary(f);f.nodes.promptDialog.close();await pending;
 });
