@@ -115,6 +115,9 @@ function selectAdvancedApp(id) {
   if (busy) return;
   if (library) library.dismiss();
   advancedApp = runninghub.app(id);
+  $("recoverBox").style.display = "none";
+  $("recoverToggle").textContent = "按任务 ID 取回结果";
+  $("recoverId").value = "";
   $("advancedTitle").textContent = advancedApp.name;
   $("advancedWork").style.display = "block";
   $("advancedRun").textContent = "开始" + advancedApp.action;
@@ -174,6 +177,12 @@ function setBusy(value) {
   $("discardUpscale").textContent = value && pollControl && pollControl.kind === "upscale" ? "暂停查询（保留任务）" : "放弃任务记录";
   $("resumeUpscale").disabled = value || !upscaleTask;
   $("resumeUpscale").style.display = upscaleTask ? "block" : "none";
+  $("recoverToggle").style.display = runninghubTask ? "none" : "block";
+  if (runninghubTask) {
+    $("recoverBox").style.display = "none";
+    $("recoverToggle").textContent = "按任务 ID 取回结果";
+  }
+  $("recoverToggle").disabled = $("recoverId").disabled = $("recoverRun").disabled = !!value || !!runninghubTask;
   $("advancedResume").style.display = runninghubTask ? "block" : "none";
   $("advancedDiscard").style.display = runninghubTask ? "block" : "none";
   $("advancedResume").disabled = value || !runninghubTask;
@@ -769,6 +778,15 @@ async function startRunninghub() {
   runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt,prompt:inpaintOptions.prompt||"",completed:new Set(),entries:[]};
   await resumeRunninghub();
 }
+async function recoverRunninghub() {
+  if (runninghubTask || !advancedApp) throw new Error("请先处理当前任务。");
+  const taskId = runninghub.recoveryID($("recoverId").value);
+  runninghub.key($("rhKey").value);
+  // A historical result has no reliable Photoshop selection or document snapshot.
+  runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name + " · 取回",snapshot:null,
+    startedAt:Date.now(),prompt:"",completed:new Set(),entries:[]};
+  await resumeRunninghub();
+}
 async function resumeRunninghub() {
   if (!runninghubTask) return;
   const apiKey = runninghub.key($("rhKey").value), task = runninghubTask;
@@ -879,6 +897,13 @@ async function initializePanel() {
     $("advancedMaskOverlay").addEventListener("pointerup",()=>{activeStroke=null;});
     $("advancedMaskOverlay").addEventListener("pointercancel",()=>{activeStroke=null;});
     $("advancedRun").addEventListener("click", () => guarded(startRunninghub));
+    $("recoverToggle").addEventListener("click", () => {
+      const open = $("recoverBox").style.display === "none";
+      $("recoverBox").style.display = open ? "block" : "none";
+      $("recoverToggle").textContent = open ? "收起任务查询" : "按任务 ID 取回结果";
+      if (open) $("recoverId").focus();
+    });
+    $("recoverRun").addEventListener("click", () => guarded(recoverRunninghub));
     $("advancedResume").addEventListener("click", () => guarded(resumeRunninghub));
     $("advancedDiscard").addEventListener("click", () => { if (pausePoll("runninghub")) return; if (busy) return; runninghubTask=null;setBusy(false);status("已放弃任务记录；服务端任务仍可能执行和计费。"); });
     $("modeEdit").addEventListener("click", () => setMode("edit"));

@@ -72,6 +72,11 @@
       <div id="img2imgOptions" class="group" style="display:none"><sp-slider id="img2imgDenoise" min="0.05" max="1" step="0.01" value="0.67"><sp-label slot="label">降噪强度</sp-label></sp-slider></div>
       <div class="group"><sp-slider id="advancedBlendPercent" min="0" max="70" step="1" value="20" value-label="%"><sp-label id="advancedBlendLabel" slot="label">贴回边缘过渡</sp-label></sp-slider></div>
       <button id="advancedRun" class="primary wide">开始放大降噪</button>
+      <button id="recoverToggle" class="wide small">按任务 ID 取回结果</button>
+      <div id="recoverBox" style="display:none">
+        <sp-textfield id="recoverId" aria-label="RunningHub 任务 ID" placeholder="粘贴当前应用的任务 ID"></sp-textfield>
+        <button id="recoverRun" class="wide">仅查询并下载</button>
+      </div>
       <button id="advancedResume" class="wide" style="display:none">继续查询任务</button>
       <button id="advancedDiscard" class="wide" style="display:none">停止查询</button>
     </div>
@@ -85,7 +90,7 @@
     <span id="updateMessage"></span>
     <button id="openRelease" class="small">查看更新与安装</button>
   </div>
-  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.26</span></div>
+  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.28</span></div>
 </div><div id="promptSuggestions" role="listbox" aria-label="匹配的提示词"></div></div>
 <dialog id="promptDialog"></dialog>
 <script src="main.js"></script></body></html>

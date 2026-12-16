@@ -134,3 +134,40 @@ test("batch downloads are ordered and resume after partial failure without dupli
   assert.equal(downloads.filter(url=>url.endsWith("1.png")).length,1);
  }finally{global.fetch=original;}
 });
+
+test("Beijing TOS result downloads without host URL protocol normalization",async()=>{
+  const original=global.fetch, URLImpl=global.URL;
+  const url="https://rh-comfyui01.tos-cn-beijing.volces.com/output/a.png?test=a%2Bb&b=1";
+  try {
+    global.URL=class {constructor(x){this.hostname=new URLImpl(x).hostname;this.protocol="https";}};
+    const calls=[];
+    global.fetch=async(u,options)=>{calls.push([u,options]);return calls.length===1?response({status:"SUCCESS",results:[{nodeId:"9",outputType:"png",url}]}):response(null);};
+    assert.equal((await rh.query("mock","123","kandinsky")).type,"png");
+    assert.equal(calls.length,2);assert.equal(calls[1][0],url);assert.equal(calls[1][1].headers,undefined);
+  } finally {global.fetch=original;global.URL=URLImpl;}
+});
+test("only HTTPS storage hosts; no userinfo, spoofed suffix, hidden path or signature in errors",()=>{
+  for(const u of ["http://a.myqcloud.com/","https://a.myqcloud.com@invalid.example/","https://a.myqcloud.com.invalid.example/","https://a.myqcloud.com:123/","https://a.myqcloud.com\\@invalid.example/","https://.myqcloud.com/","https://a.myqcloud.com\n/","https://unknown.example/private?sig=xyz"])
+    assert.throws(()=>rh.resultURL(u),e=>!e.message.includes("private")&&!e.message.includes("xyz"));
+});
+
+test("RunningHub alternate TOS CDN is exact in both UXP and downloader; recovery is query-only",async()=>{
+  const domains=require("../plugin/manifest.json").requiredPermissions.network.domains;
+  const origin="https://rh-images-tos.xiaoyaoyou.com";
+  assert.ok(domains.includes(origin));
+  assert.ok(!domains.includes("https://*.xiaoyaoyou.com"));
+  for(const host of ["other.xiaoyaoyou.com","rh-images-tos.xiaoyaoyou.com.invalid","sub.rh-images-tos.xiaoyaoyou.com"])
+    assert.throws(()=>rh.resultURL("https://"+host+"/x.png"));
+  assert.throws(()=>rh.resultURL("http://rh-images-tos.xiaoyaoyou.com/a"));
+  assert.throws(()=>rh.recoveryID("123e10"));
+  const original=global.fetch,calls=[],url=origin+"/a.png?sig=%2B%3D";
+  try {
+    global.fetch=async(u,opts)=>{calls.push([u,opts]);return calls.length===1?response({status:"SUCCESS",results:[{nodeId:"9",outputType:"png",url}]}):response(null);};
+    const id="2100000000000000001";
+    const result=await rh.query("mock",rh.recoveryID(" "+id+" "),"kandinsky");
+    assert.equal(result.type,"png");
+    assert.deepEqual(calls.map(c=>c[0]),["https://www.runninghub.cn/openapi/v2/query",url]);
+    assert.equal(JSON.parse(calls[0][1].body).taskId,id);
+    assert.equal(calls[1][1].headers,undefined);
+  } finally {global.fetch=original;}
+});

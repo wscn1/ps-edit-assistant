@@ -133,12 +133,24 @@ async function submit(apiKey, appId, fileName, options) {
   if (!result.taskId || result.status === "FAILED") throw new Error(result.errorMessage || "RunningHub 未返回任务 ID。");
   return String(result.taskId);
 }
+function recoveryID(value) {
+  const taskId = String(value || "").trim();
+  if (!/^[0-9]{15,24}$/.test(taskId)) throw new Error("请从 RunningHub 任务记录中复制数字任务 ID。");
+  return taskId;
+}
 function resultURL(value) {
-  let url;
-  try { url = new URL(value); } catch (_) { throw new Error("RunningHub 返回了无效的结果地址。"); }
-  const host = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" || !(host.endsWith(".myqcloud.com") || host.endsWith(".tos-cn-beijing.volces.com"))) throw new Error("RunningHub 结果地址不在允许的图片服务域名内。");
-  return url.toString();
+  // Validate the raw HTTPS authority independently of the host's URL implementation.
+  // Preserve the path and signed query byte-for-byte. Never print them in errors.
+  const match = typeof value === "string" && /^https:\/\/([a-z0-9.-]+)(?::443)?(?=\/|[?#]|$)/i.exec(value);
+  if (!match || /[\s\\\x00-\x1f\x7f]/.test(value))
+    throw new Error("RunningHub 结果地址格式异常，仅允许 HTTPS 图片地址。");
+  const host = match[1].toLowerCase();
+  const labels = host.split(".");
+  if (host.length > 253 || !labels.every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part)))
+    throw new Error("RunningHub 返回了无效的图片域名。");
+  if (!(host === "rh-images-tos.xiaoyaoyou.com" || host.endsWith(".myqcloud.com") || host.endsWith(".tos-cn-beijing.volces.com")))
+    throw new Error("RunningHub 已生成图片，但插件未允许此下载域名：" + host + "。请先在任务记录下载，不要重复生成。");
+  return value;
 }
 async function query(apiKey, taskId, appId, signal, onImage, completed = new Set()) {
   const selected = app(appId);
@@ -176,4 +188,4 @@ async function download(item, signal) {
   const type = require("./core.js").imageType(bytes);
   return {bytes,type};
 }
-module.exports = {APPS, key, app, upload, submit, query, resultURL, inpaintNodes, workflowNodes};
+module.exports = {APPS, key, app, upload, submit, query, recoveryID, resultURL, inpaintNodes, workflowNodes};
