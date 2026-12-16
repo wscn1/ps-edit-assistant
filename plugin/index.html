@@ -15,7 +15,7 @@
   <div class="group">
     <div class="sectionHeading"><div class="sectionTitle">参考图</div><button id="clearReference" class="small">清空</button></div>
     <button id="useSelection" class="wide">使用选区参考</button>
-    <div class="referenceActions"><button id="addReference">上传图片</button><button id="pasteReference">粘贴图片</button></div>
+    <div class="referenceActions"><button id="addReference" title="可混合多选 PNG、JPG、JPEG、WebP、BMP、GIF、TIF、TIFF、HEIC、HEIF">上传图片</button><button id="pasteReference">粘贴图片</button></div>
     <p id="referenceState" class="hint"></p>
     <div id="references"></div>
   </div>
@@ -42,7 +42,7 @@
     <div id="advancedWork" style="display:none">
       <div class="group"><div class="sectionTitle" id="advancedTitle">Kandinsky 放大降噪</div>
         <div class="hint">选择一张图片作为输入，结果可置入当前文档。</div>
-        <div class="advancedSources"><button id="advancedSelection">使用画布选区</button><button id="advancedUpload">上传图片</button><button id="advancedPaste">粘贴图片</button></div>
+        <div class="advancedSources"><button id="advancedSelection">使用画布选区</button><button id="advancedUpload" title="可选择 PNG、JPG、JPEG、WebP、BMP、GIF、TIF、TIFF、HEIC、HEIF">上传图片</button><button id="advancedPaste">粘贴图片</button></div>
         <div id="advancedSourceName" class="hint">尚未选择图片</div>
         <div id="advancedMaskStage" class="advancedMaskStage" style="display:none"><img id="advancedSourcePreview" class="advancedSourcePreview" alt="当前输入图片"><div id="advancedMaskOverlay" class="advancedMaskOverlay" aria-label="局部重绘画笔区域"></div></div>
       </div>
@@ -85,7 +85,7 @@
     <span id="updateMessage"></span>
     <button id="openRelease" class="small">查看更新与安装</button>
   </div>
-  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.24</span></div>
-</div></div>
+  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.26</span></div>
+</div><div id="promptSuggestions" role="listbox" aria-label="匹配的提示词"></div></div>
 <dialog id="promptDialog"></dialog>
 <script src="main.js"></script></body></html>

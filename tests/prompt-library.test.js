@@ -59,3 +59,16 @@ test("two snapshots retain last good library after an interrupted write or damag
   files.get("prompts.json").raw="";
   await assert.rejects(()=>lib.repository(fs).read(),/保护/);
 });
+
+test("matching ranks personal favorites, filters modes, and retains untouched text at the caret",()=>{
+ const state=lib.save(lib.empty(),{name:"车漆特调",text:"自定义蓝漆",mode:"edit",append:false});
+ const match=lib.suggest(state,"edit","清洁，车漆。保留轮毂",5);
+ assert.equal(match.rows[0].name,"车漆特调");
+ assert.equal(lib.complete(match,match.rows[0]),"清洁，自定义蓝漆。保留轮毂");
+ assert.ok(match.rows.length<=4);
+ assert.ok(!lib.suggest(state,"inpaint","车漆").rows.some(p=>p.mode==="edit"));
+ assert.equal(lib.suggest(state,"edit","车"),null);
+ assert.equal(lib.suggest(state,"edit","车漆，"),null);
+ assert.equal(lib.suggest(state,"edit","AI感").rows[0].name,"去除 AI 感");
+ assert.ok(lib.suggest(state,"edit","胎肩花纹").rows.some(p=>p.name==="轮胎精修"));
+});

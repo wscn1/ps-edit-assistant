@@ -5,8 +5,8 @@ const vm = require("node:vm");
 const core = require("../plugin/core.js");
 const config = require("../plugin/config.js");
 const html = fs.readFileSync(require.resolve("../plugin/index.html"),"utf8");
-function fixture({preferences=new Map(),failShow=false}={}) {
-  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{left:0,top:0,right:200,bottom:200,width:200,height:200};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){this.listeners[k]=v;},appendChild(c){c.parentNode=this;c.parent=this;this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c,before){if(c.parent)c.parent.removeChild(c);const at=before?this.children.indexOf(before):this.children.length;c.parent=this;this.children.splice(at<0?this.children.length:at,0,c);},get nextSibling(){return this.parent?this.parent.children[this.parent.children.indexOf(this)+1]||null:null;},get firstChild(){return this.children[0]||null;}};}
+function fixture({preferences=new Map(),failShow=false,platform="win32"}={}) {
+  function node(){return{value:"",style:{},textContent:"",listeners:{},children:[],classList:{add(){},remove(){}},getBoundingClientRect(){return{left:0,top:0,right:200,bottom:200,width:200,height:200};},setAttribute(k,v){this[k]=v;},addEventListener(k,v){const prev=this.listeners[k];this.listeners[k]=prev ? async e=>{const a=prev(e);const b=v(e);await a;return b;} : v;},appendChild(c){c.parentNode=this;c.parent=this;this.children.push(c);},removeChild(c){this.children=this.children.filter(x=>x!==c);},insertBefore(c,before){if(c.parent)c.parent.removeChild(c);const at=before?this.children.indexOf(before):this.children.length;c.parent=this;this.children.splice(at<0?this.children.length:at,0,c);},get nextSibling(){return this.parent?this.parent.children[this.parent.children.indexOf(this)+1]||null:null;},get firstChild(){return this.children[0]||null;}};}
   const nodes={}; for(const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=node();
   const dialog=nodes.promptDialog;
   dialog.uxpShowModal=options=>{
@@ -14,7 +14,7 @@ function fixture({preferences=new Map(),failShow=false}={}) {
     dialog.open=true;dialog.options=options;
     return new Promise(resolve=>{dialog.close=value=>{dialog.open=false;resolve(value);};});
   };
-  const windowListeners={};
+  const windowListeners={},timers=new Map();
   nodes.detail.value=35;nodes.blendPercent.value=20;nodes.advancedBlendPercent.value=20;nodes.inpaintDenoise.value=.4;nodes.img2imgDenoise.value=.67;nodes.inpaintBrush.value=15;nodes.inpaintUseLora.checked=true;
   let crownDrawn=false,updateChecks=0;
   nodes.advancedCrown.getContext=()=>({scale(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){crownDrawn=true;},fillRect(){}});
@@ -22,11 +22,13 @@ function fixture({preferences=new Map(),failShow=false}={}) {
   const files=[],saved=[],uploads=[],secrets=new Map([["ark-api-key","key"],["cv-upscale-api-key","key"],["runninghub-api-key","key"]]);let clip={"text/plain":"text"},nativePasteBytes=null;
   const psDoc={id:1,width:100,height:100,activeHistoryState:{id:1},selection:{bounds:null}};
   const promptFiles=new Map();
+  const pickerCalls=[];
   const modules={
+    os:{platform:()=>platform},
     uxp:{storage:{formats:{binary:"binary"},localFileSystem:{async getDataFolder(){return {
       async getEntries(){return [...promptFiles.values()];},
       async createFile(name){const file={name,async write(raw){this.raw=raw;},async read(){return this.raw;}};promptFiles.set(name,file);return file;}
-    };},async getFileForOpening(options){return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(name){if(!secrets.has(name))throw new Error("missing");return new Uint8Array(Array.from(secrets.get(name)).map(c=>c.charCodeAt(0)));},async setItem(name,value){secrets.set(name,value);},async removeItem(name){secrets.delete(name);}}},entrypoints:{setup(v){setup=v;}},shell:{async openExternal(){return "";}}},
+    };},async getFileForOpening(options){pickerCalls.push(options);return options && options.allowMultiple ? uploads : uploads[0];},async getTemporaryFolder(){return{async createFile(name){const f={name,async write(bytes){this.bytes=new Uint8Array(bytes);},async read(){return this.bytes;},async delete(){this.deleted=true;}};files.push(f);return f;}};},async getFileForSaving(){return{async write(bytes){saved.push(bytes);}};}},secureStorage:{async getItem(name){if(!secrets.has(name))throw new Error("missing");return new Uint8Array(Array.from(secrets.get(name)).map(c=>c.charCodeAt(0)));},async setItem(name,value){secrets.set(name,value);},async removeItem(name){secrets.delete(name);}}},entrypoints:{setup(v){setup=v;}},shell:{async openExternal(){return "";}}},
     "./prompt-panel.js":require("../plugin/prompt-panel.js"),
     photoshop:{app:{documents:[psDoc],activeDocument:psDoc}},"./core.js":{...core,async generate(key,body){assert.equal(key,"key");request=body;return {bytes:new Uint8Array([++count]),type:"png",size:"2048x2048"};}},
     "./polling.js":require("../plugin/polling.js"),"./config.js":config,"./updates.js":{async checkLatest(){updateChecks++;return {available:true,version:"0.8.6",url:"https://github.com/wscn1/ps-edit-assistant/releases/tag/v0.8.6"};}},"./manifest.json":require("../plugin/manifest.json"),"./edit-core.js":{...require("../plugin/edit-core.js"),verifyTarget(){}},"./selection-edit.js":{async capture(percent){captures.push(percent);return{documentID:1,width:100,height:100,percent,historyID:psDoc.activeHistoryState.id,bounds:psDoc.selection.bounds||{left:0,top:0,right:100,bottom:100},image:"data:image/jpeg;base64,/9j/"};},async paste(_file,snapshot){events.push("paste");pasted++;pastePercents.push(snapshot.percent);}},
@@ -34,8 +36,8 @@ function fixture({preferences=new Map(),failShow=false}={}) {
     "./runninghub.js":{APPS:require("../plugin/runninghub.js").APPS,app(id){return this.APPS[id];},key(value){return value;},async upload(_key,bytes,type){assert.ok(bytes.length);assert.ok(type);return"openapi/input.png";},async submit(_key,id,name,options){rhSubmitCount++;rhOptions=options;batchCount=id==="img2img"?options.amount:1;advancedSubmitted=id;assert.equal(name,"openapi/input.png");return"rh-task-1";},async query(_key,_task,_app,_signal,receive,completed){for(let i=0;i<batchCount;i++){if(completed.has(i))continue;await receive({bytes:new Uint8Array([98+i]),type:"png"},i,batchCount);completed.add(i);}return {count:batchCount};}}
   };
 
-  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},window:{addEventListener(k,fn){windowListeners[k]=fn;},localStorage:{getItem(key){return preferences.get(key)||null;},setItem(key,value){preferences.set(key,value);}}},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(){return 1;},clearInterval(){},setTimeout(fn){fn();},clearTimeout(){}});
-  return{rhSubmitCount:()=>rhSubmitCount,rhOptions:()=>rhOptions,nodes,windowListeners,files,saved,uploads,captures,pastePercents,events,crownDrawn:()=>crownDrawn,updateChecks:()=>updateChecks,select(bounds={left:0,top:0,right:100,bottom:100}){psDoc.selection.bounds=bounds;},changeSelection(bounds){psDoc.selection.bounds=bounds;psDoc.activeHistoryState={id:psDoc.activeHistoryState.id+1};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/main.js"),"utf8"),{AbortController,require(n){assert.ok(modules[n],n);return modules[n];},window:{addEventListener(k,fn){windowListeners[k]=fn;},localStorage:{getItem(key){return preferences.get(key)||null;},setItem(key,value){preferences.set(key,value);}}},navigator:{clipboard:{async read(){if(clip instanceof Error)throw clip;return clip;}}},document:{getElementById(id){assert.ok(nodes[id],"missing "+id);return nodes[id];},createElement:node},setInterval(fn){timers.set(fn,fn);return fn;},clearInterval(id){timers.delete(id); },setTimeout(fn){fn();},clearTimeout(){}});
+  return{timers,pickerCalls,rhSubmitCount:()=>rhSubmitCount,rhOptions:()=>rhOptions,nodes,windowListeners,files,saved,uploads,captures,pastePercents,events,crownDrawn:()=>crownDrawn,updateChecks:()=>updateChecks,select(bounds={left:0,top:0,right:100,bottom:100}){psDoc.selection.bounds=bounds;},changeSelection(bounds){psDoc.selection.bounds=bounds;psDoc.activeHistoryState={id:psDoc.activeHistoryState.id+1};},setClip(v){clip=v;},setNativePaste(bytes){nativePasteBytes=bytes;},show:()=>setup.panels.arkCanvas.show(),request:()=>request,advancedSubmitted:()=>advancedSubmitted,counts:()=>({submitCount,queryCount,pasted}),secrets,hold(){let resolve;const promise=new Promise(r=>resolve=r);holdQuery={promise,resolve};},release(){holdQuery.resolve(null);holdQuery=null;},fail(){failQuery=true;}};
 }
 async function gen(f){f.nodes.modeGenerate.listeners.click();f.nodes.prompt.value="test";await f.nodes.run.listeners.click();}
 function action(card,name){return card.children.flatMap(c=>c.children||[]).find(c=>c.textContent===name).listeners.click();}
@@ -88,6 +90,32 @@ test("stale model and size overrides cannot affect fixed configuration",()=>{
 });
 
 function upload(f,n){f.uploads.length=0;f.uploads.push({name:n,async getMetadata(){return{size:3};},async read(){return new Uint8Array([255,216,255]);}});}
+test("Windows starts both upload pickers with one image filter and preserves single-format choices",async()=>{
+ const f=fixture();await f.show();
+ upload(f,"photo.JPG");
+ f.uploads.push({name:"art.png",async read(){return new Uint8Array([137,80,78,71,13,10,26,10]);}});
+ await f.nodes.addReference.listeners.click();
+ assert.equal(f.nodes.references.children.length,2);
+ f.nodes.advancedToggle.listeners.click();f.nodes.advancedList.children[0].listeners.click();
+ await f.nodes.advancedUpload.listeners.click();
+ assert.equal(f.nodes.advancedSourceName.textContent,"photo.JPG");
+ assert.deepEqual(f.pickerCalls.map(x=>x.allowMultiple),[true,false]);
+ const extensions=["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"];
+ for(const {types} of f.pickerCalls){
+   assert.deepEqual(Array.from(types).slice(1),extensions);
+   assert.equal("*."+types[0],extensions.map(ext=>"*."+ext).join(";"));
+ }
+ f.uploads.length=0;
+ await f.nodes.advancedUpload.listeners.click();
+ assert.equal(f.nodes.advancedSourceName.textContent,"photo.JPG");
+});
+test("macOS receives only native image extensions and cancelled selection leaves references unchanged",async()=>{
+ const f=fixture({platform:"darwin"});await f.show();
+ await f.nodes.addReference.listeners.click();
+ assert.deepEqual(Array.from(f.pickerCalls[0].types),["png","jpg","jpeg","webp","bmp","gif","tif","tiff","heic","heif"]);
+ assert.equal(f.nodes.references.children.length,0);
+ assert.equal(f.request(),undefined);
+});
 test("selection stays image1, uploads follow it, all edit references go to API in UI order",async()=>{
  const f=fixture();await f.show();upload(f,"car.jpg");await f.nodes.addReference.listeners.click();await f.nodes.useSelection.listeners.click();
  assert.equal(f.nodes.references.children.length,2);assert.match(f.nodes.references.children[0].children[2].children[0].textContent,/图1.*选区/);
@@ -377,7 +405,7 @@ function libraryNodes(root) {
   return [root,...root.children.flatMap(libraryNodes)];
 }
 function libraryClick(root,text) {
-  const n=libraryNodes(root).find(n=>n.textContent===text && n.listeners.click);
+  const n=libraryNodes(root).find(n=>n.listeners.click && (n.textContent===text || (text==="词库" && n["aria-label"]==="打开提示词库") || (text==="保存" && n["aria-label"]==="保存提示词")));
   assert.ok(n,text);
   return n.listeners.click();
 }
@@ -386,13 +414,20 @@ function openLibrary(f,id="prompt",action="词库") {
  assert.ok(f.nodes.promptDialog.open);
  return pending;
 }
-test("only a compact text toolbar remains, with one native modal and no IPC",async()=>{
+test("only a compact accessible icon toolbar remains, with one native modal and no IPC",async()=>{
  const manifest=require("../plugin/manifest.json");
  assert.deepEqual(manifest.entrypoints.map(p=>p.id),["arkCanvas"]);
  assert.equal(manifest.requiredPermissions.ipc,undefined);
  const f=fixture();await f.show();
  for(const root of [f.nodes.promptLibrary,f.nodes.inpaintPromptLibrary]){
-   assert.deepEqual(libraryNodes(root).filter(n=>n.listeners.click).map(n=>n.textContent),["保存","词库"]);
+   const icons=libraryNodes(root).filter(n=>n.listeners.click);
+   assert.deepEqual(icons.map(n=>n["aria-label"]),["保存提示词","打开提示词库"]);
+   for (const icon of icons) {
+     assert.equal(icon.textContent,"");assert.equal(icon.title,icon["aria-label"]);
+     assert.equal(icon.role,"button");assert.equal(icon.tabindex,"0");
+     assert.equal(icon.children.length,2);
+     for (const img of icon.children) assert.ok(fs.existsSync(require.resolve("../plugin/"+img.src)));
+   }
    assert.equal(root.children.length,1);
  }
  f.nodes.prompt.value="草稿";
@@ -453,4 +488,96 @@ test("failed dialog opening keeps input and allows a retry",async()=>{
  assert.match(f.nodes.status.textContent,/disabled/);
  assert.equal(f.nodes.prompt.value,"保留输入");
  const pending=openLibrary(f);f.nodes.promptDialog.close();await pending;
+});
+
+function typeKeyword(f,text,id="prompt") {
+ const input=f.nodes[id];
+ f.nodes.app.getBoundingClientRect=()=>({top:0,bottom:700,left:0,width:220});
+ input.getBoundingClientRect=()=>({top:230,bottom:330,left:10,width:200});
+ input.value=text;
+ input.listeners.input({});
+ return f.nodes.promptSuggestions;
+}
+test("prompt suggestions stay out of the layout, preserve the draft and require explicit acceptance",async()=>{
+ const f=fixture();await f.show();
+ const input=f.nodes.prompt;
+ const popup=typeKeyword(f,"保持车身，锁定轮毂");
+ assert.equal(popup.style.display,"block");
+ assert.equal(popup.children[0].children[0].textContent,"锁定轮毂");
+ assert.equal(input.value,"保持车身，锁定轮毂");
+ let stops=0;
+ const key=key=>input.listeners.keydown({key,preventDefault(){stops++;}});
+ await key("Enter");assert.equal(stops,0);
+ typeKeyword(f,"保持车身，锁定轮毂");
+ await key("ArrowDown");await key("Enter");assert.equal(stops,2);
+ assert.match(input.value,/^保持车身，不改变轮毂样式/);
+ assert.equal(popup.style.display,"none");assert.equal(f.request(),undefined);
+ typeKeyword(f,"车漆");await key("Escape");
+ assert.equal(input.value,"车漆");assert.equal(popup.style.display,"none");
+});
+test("IME composition, loss of focus and mode changes dismiss without applying",async()=>{
+ const f=fixture();await f.show();const input=f.nodes.prompt;
+ input.listeners.compositionstart();
+ const popup=typeKeyword(f,"自然磨皮");
+ assert.equal(popup.style.display,"none");
+ input.listeners.compositionend();assert.equal(popup.style.display,"block");
+ await input.listeners.keydown({key:"Enter",isComposing:true,preventDefault(){throw Error("IME");}});
+ assert.equal(input.value,"自然磨皮");
+ input.listeners.blur();assert.equal(popup.style.display,"none");
+ typeKeyword(f,"自然磨皮");f.nodes.modeGenerate.listeners.click();
+ assert.equal(popup.style.display,"none");
+});
+test("template suggestions collect the parameter before replacing only the matched term",async()=>{
+ const f=fixture();await f.show();const input=f.nodes.prompt;
+ const popup=typeKeyword(f,"锁定视角，车漆改色");
+ const pending=popup.children[0].listeners.click();
+ assert.ok(f.nodes.promptDialog.open);
+ const param=libraryNodes(f.nodes.promptDialog).find(n=>n.placeholder==="例如 深海蓝金属漆");
+ param.value="珍珠白";param.listeners.input();await libraryClick(f.nodes.promptDialog,"填入提示词");await pending;
+ assert.match(input.value,/^锁定视角，将汽车原有车漆更换为珍珠白/);
+ assert.doesNotMatch(input.value,/【/);
+ assert.equal(f.request(),undefined);
+});
+test("repaint suggestions use the correct field and open above when space is short",async()=>{
+ const f=fixture();await f.show();f.nodes.prompt.value="未改动";
+ f.nodes.advancedToggle.listeners.click();await f.nodes.advancedList.children.find(b=>b.appId==="inpaint").listeners.click();
+ const popup=typeKeyword(f,"自然磨皮","inpaintPrompt");
+ f.nodes.inpaintPrompt.getBoundingClientRect=()=>({top:570,bottom:670,left:10,width:200});
+ f.nodes.inpaintPrompt.listeners.input({});
+ assert.ok(parseFloat(popup.style.top)<570);
+ await popup.children[0].listeners.click();
+ assert.match(f.nodes.inpaintPrompt.value,/毛孔/);
+ assert.equal(f.nodes.prompt.value,"未改动");
+});
+
+test("Spectrum delayed commit and unavailable caret trigger matching only while focused",async()=>{
+ const f=fixture();await f.show();const input=f.nodes.prompt;
+ const popup=typeKeyword(f,"");
+ input.listeners.focus();
+ const tick=()=>f.timers.forEach(fn=>fn());
+ input.value="车漆";input.selectionStart=input.selectionEnd=0;tick();
+ assert.equal(popup.children.length,4);
+ assert.equal(popup.style.height,"128px");
+ f.windowListeners.resize();
+ assert.equal(popup.style.display,"block");
+ await input.listeners.keydown({key:"Escape",preventDefault(){}});tick();
+ assert.equal(popup.style.display,"none");
+ input.selectionStart=input.selectionEnd=-1;input.value="锁定轮毂";tick();
+ assert.equal(popup.children[0].children[0].textContent,"锁定轮毂");
+ input.listeners.blur();input.value="自然磨皮";tick();
+ assert.equal(popup.style.display,"none");
+ assert.equal(f.timers.size,0);
+});
+
+test("mouse completion avoids native select-all and legacy keys require explicit choice",async()=>{
+ const f=fixture();await f.show();const input=f.nodes.prompt;
+ let calls=0;input.focus=()=>calls++;
+ const popup=typeKeyword(f,"保留构图，车漆");
+ await popup.children[0].listeners.click();
+ assert.match(input.value,/^保留构图，保持原车漆/);
+ assert.equal(calls,0);
+ typeKeyword(f,"保持原色，锁定轮毂");
+ const key=keyCode=>input.listeners.keydown({keyCode,preventDefault(){}});
+ await key(40);await key(13);
+ assert.match(input.value,/^保持原色，不改变轮毂样式/);
 });

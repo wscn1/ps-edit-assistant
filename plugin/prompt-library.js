@@ -65,6 +65,45 @@ function list(state,tab,mode,query="") {
   return rows.filter(p => (!p.mode || mode === "all" || p.mode === "all" || p.mode === mode) &&
     [p.name,p.text,p.group,p.car ? "汽车商业精修" : ""].join("").toLowerCase().replace(/\s+/g,"").includes(key));
 }
+// Match a short phrase at the caret, keeping both sides of the draft intact.
+function suggest(state,mode,text,caret=text.length) {
+  if (!mode || caret<2 || caret>text.length) return null;
+  const phrase=text.slice(0,caret).split(/[\n\r，。！？；、：,;!?:/]/).pop();
+  const clean=s=>s.toLowerCase().replace(/\s+/g,"");
+  const term=phrase.replace(/^\s+/,"");
+  const tokens=[term,term.split(/\s+/).pop()].filter((s,i,a)=>a.indexOf(s)===i && clean(s).length>=2 && s.length<=60);
+  if (!tokens.length) return null;
+  const favorites=new Set(state.favorites);
+  const entries=[...state.items,...presets];
+  for (const token of tokens) {
+    const key=clean(token);
+    const matches=[];
+    for (const p of entries) {
+      if (p.mode && p.mode!=="all" && p.mode!==mode) continue;
+      const name=clean(p.name);
+      let weight=name===key ? 100 : name.startsWith(key) ? 80 : name.includes(key) ? 60 : 0;
+      if (!weight && p.group && clean(p.group).includes(key)) weight=30;
+      if (!weight && clean(p.text).includes(key)) weight=20;
+      if (!weight || p.text===token) continue;
+      matches.push({p,weight:weight+(p.mode ? 12 : 0)+(favorites.has(p.id) ? 10 : 0)});
+    }
+    if (!matches.length) continue;
+    matches.sort((a,b)=>b.weight-a.weight);
+    const rows=[], seen=new Set();
+    for (const {p} of matches) {
+      if (seen.has(p.text)) continue;
+      rows.push(p);
+      seen.add(p.text);
+      if (rows.length===4) break;
+    }
+    return {text,start:caret-token.length,end:caret,rows};
+  }
+  return null;
+}
+function complete(match,p,value) {
+  const body=fill("",p,value);
+  return match.text.slice(0,match.start)+body+match.text.slice(match.end);
+}
 function fill(current,p,value) {
   if (parameters.test(p.text) && !(value || "").trim()) throw Error("请填写模板参数。");
   const text = p.text.replace(parameters, () => (value || "").trim());
@@ -106,4 +145,4 @@ function repository(fs) {
   return {read,write};
 }
 
-module.exports = {presets,modes,parameters,empty,decode,save,remove,star,merge,list,fill,repository,limit};
+module.exports = {presets,modes,parameters,empty,decode,save,remove,star,merge,list,suggest,complete,fill,repository,limit};

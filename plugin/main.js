@@ -105,6 +105,7 @@ function toggleAccount(open) {
 }
 function toggleAdvanced(open) {
   if (busy) return;
+  if (library) library.dismiss();
   advancedOpen = open;
   $("standardPanel").style.display = open ? "none" : "block";
   $("advancedPanel").style.display = open ? "block" : "none";
@@ -112,6 +113,7 @@ function toggleAdvanced(open) {
 }
 function selectAdvancedApp(id) {
   if (busy) return;
+  if (library) library.dismiss();
   advancedApp = runninghub.app(id);
   $("advancedTitle").textContent = advancedApp.name;
   $("advancedWork").style.display = "block";
@@ -161,6 +163,7 @@ function setMode(next, force = false) {
 }
 function setBusy(value) {
   busy = value;
+  if (library) library.dismiss();
   ["loraSelect", "loraCancel", "batchAmount", "img2imgDenoise", "run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun", "inpaintPrompt", "inpaintDenoise", "inpaintBrush", "inpaintUseLora", "inpaintLoraName", "inpaintSaveLora", "inpaintRemoveLora", "inpaintUndo", "inpaintClear"].forEach(id => { $(id).disabled = value; });
   referenceButtons.forEach(button => { button.disabled = value; });
   advancedButtons.forEach(button => { button.disabled = value; });
@@ -276,9 +279,17 @@ async function refreshSelectionReference() {
   const ref=references.find(item=>item.snapshot);
   if(ref && selectionIsNewer(ref.snapshot))await useSelection();
 }
+function pickImageFiles(allowMultiple) {
+  const extensions = imageFiles.INPUT_EXTENSIONS;
+  // Windows UXP prepends "*." to each filter. Group the supported images first.
+  const types = require("os").platform() === "win32"
+    ? [extensions.join(";*."), ...extensions]
+    : [...extensions];
+  return fs.getFileForOpening({types, allowMultiple});
+}
 async function pickReferences() {
-  const selected=await fs.getFileForOpening({types:imageFiles.INPUT_EXTENSIONS,allowMultiple:true});
-  if(!selected)return;
+  const selected=await pickImageFiles(true);
+  if(!selected || (Array.isArray(selected) && !selected.length))return;
   const files=Array.isArray(selected)?selected:[selected];
   if(files.length+references.length>10)throw new Error("最多 10 张参考图（含选区）。");
   const prepared=[];
@@ -613,8 +624,8 @@ async function advancedSelection() {
   status(compatibility ? "已选取画布区域（兼容快照模式）。" : "已选取画布区域。");
 }
 async function advancedUpload() {
-  const file = await fs.getFileForOpening({types:imageFiles.INPUT_EXTENSIONS});
-  if (!file) return;
+  const file = await pickImageFiles(false);
+  if (!file || (Array.isArray(file) && !file.length)) return;
   const bytes = await imageFiles.readInput(file);
   await chooseAdvancedSource(bytes, file.name);
   status("已选择图片。");
@@ -824,8 +835,8 @@ async function initializePanel() {
       const bytes = await storage.secureStorage.getItem(RHKEY);
       $("rhKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
     } catch (_) {}
-    $("scrollArea").addEventListener("scroll",schedulePreviews);
-    window.addEventListener && window.addEventListener("resize",()=>{schedulePreviews();syncMaskOverlay();});
+    $("scrollArea").addEventListener("scroll",()=>{if(library)library.layoutChanged();schedulePreviews();});
+    window.addEventListener && window.addEventListener("resize",()=>{if(library)library.layoutChanged();schedulePreviews();syncMaskOverlay();});
     $("advancedSourcePreview").addEventListener("load",syncMaskOverlay);
     if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncMaskOverlay).observe($("advancedMaskStage"));
     renderAdvancedApps();
@@ -931,7 +942,7 @@ async function initializePanel() {
     $("clearReference").addEventListener("click", () => { if (!busy) { const removed=references; references = []; removed.forEach(ref=>ref.file.delete().catch(()=>{})); referenceState(); setBusy(false); } });
     $("run").addEventListener("click", () => guarded(runWithSelection));
     library = await promptPanel.mount({document,fs,status,isBusy:()=>busy,getMode:promptMode,
-      prefs:window.localStorage});
+      prefs:window.localStorage,delay:setTimeout,repeat:setInterval,cancelRepeat:clearInterval});
   } finally { setBusy(false); setMode("edit"); }
 }
 function mountPanel(rootNode) {
@@ -946,5 +957,5 @@ function mountPanel(rootNode) {
 entrypoints.setup({ panels: { arkCanvas: {
   create: mountPanel,
   show: async rootNode => { mountPanel(rootNode); await init(); refreshPreviews(); },
-  hide: () => { for(const entry of history){entry.previewWanted=false;entry.preview.src="";} }
+  hide: () => { if(library)library.dismiss();for(const entry of history){entry.previewWanted=false;entry.preview.src="";} }
 } } });

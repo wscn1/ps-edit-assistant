@@ -4,7 +4,7 @@ const memoryKey = "prompt-browser-v1";
 const examples = {"目标颜色及漆面材质":"例如 深海蓝金属漆","目标场景":"例如 黄昏的沿海公路","指定方向":"例如 画面左上方"};
 const groups = car => [...new Set(lib.presets.filter(p=>p.car===car).map(p=>p.group))];
 
-async function mount({document,fs,status,isBusy,getMode,prefs}) {
+async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cancelRepeat}) {
   const repo=lib.repository(fs);
   let state=lib.empty(), storageError="", notice="", locked=false;
   try {
@@ -16,7 +16,7 @@ async function mount({document,fs,status,isBusy,getMode,prefs}) {
   const find=id=>document.getElementById(id);
   const dialog=find("promptDialog");
   let tab="presets", group=lib.presets[0].group, selected="";
-  let input, query="", param="", current, lastClick, deleting=false;
+  let completion=null, input, query="", param="", current, lastClick, deleting=false;
   let nav, grid, detail, note, search, active=false, small=false;
   try {
     const saved=JSON.parse(prefs.getItem(memoryKey));
@@ -76,7 +76,9 @@ async function mount({document,fs,status,isBusy,getMode,prefs}) {
   }
   function close() { dialog.close("cancel"); }
   function insert(p,append) {
-    const text=lib.fill(String(input.value || ""),{...p,append},param);
+    const text=completion && completion.text===input.value
+      ? lib.complete(completion,p,param)
+      : lib.fill(String(input.value || ""),{...p,append},param);
     remember();
     dialog.close("apply");
     input.value=text;
@@ -137,7 +139,7 @@ async function mount({document,fs,status,isBusy,getMode,prefs}) {
     }
     const actions=el(detail,"div","plActions");
     control(actions,"取消",close);
-    if (!p.append) control(actions,"追加",()=>insert(p,true));
+    if (!p.append && !completion) control(actions,"追加",()=>insert(p,true));
     control(actions,p.append ? "追加指令" : "填入提示词",()=>insert(p,p.append),"primary");
   }
   function choose(p,node) {
@@ -202,8 +204,11 @@ async function mount({document,fs,status,isBusy,getMode,prefs}) {
     detail=el(main,"div","plDetail");
     menu(); populate();
   }
-  async function open(id,save) {
+  async function open(id,save,match=null) {
     if (active) return;
+    dismiss();
+    stopWatching();
+    completion=match;
     input=find(id);
     const text=String(input.value || "").trim();
     if (save && !text) throw Error("请先填写提示词。");
@@ -216,16 +221,181 @@ async function mount({document,fs,status,isBusy,getMode,prefs}) {
         size:save ? {width:448,height:310} : {width:640,height:488}
       });
     } finally {
-      active=false; note=null; clear(dialog);
+      active=false; completion=null; note=null; clear(dialog);
+    }
+  }
+  // Keep the suggestion list out of the scroll layout and out of the modal.
+  const popup=find("promptSuggestions");
+  let results=null, highlighted=-1, composing=null;
+  let watch=null;
+  function stopWatching() {
+    if (watch) cancelRepeat(watch.timer);
+    watch=null;
+    composing=null;
+  }
+  function dismiss() {
+    if (results) {
+      results.field.setAttribute("aria-expanded","false");
+      results.field.setAttribute("aria-activedescendant","");
+    }
+    results=null; highlighted=-1;
+    popup.style.display="none";
+    clear(popup);
+  }
+  function mark(index) {
+    highlighted=index;
+    for (let i=0;i<popup.children.length;i++) {
+      const option=popup.children[i];
+      option.className=i===index ? "plOption plHighlight" : "plOption";
+      option.setAttribute("aria-selected",String(i===index));
+    }
+    results.field.setAttribute("aria-activedescendant","promptOption"+index);
+  }
+  function accept(index) {
+    const match=results;
+    dismiss();
+    if (!match || locked || active || isBusy() || match.field.value!==match.text || getMode()!==match.mode) return;
+    const p=match.rows[index];
+    if (!p) return;
+    if (lib.parameters.test(p.text)) {
+      selected=p.id; group=p.group || group; tab=p.mode ? "mine" : "presets";
+      return open(match.id,false,match).catch(err=>message(err.message || "无法打开提示词库。",true));
+    }
+    const text=lib.complete(match,p);
+    if (watch && watch.field===match.field) watch.value=text;
+    match.field.value=text;
+    // Calling focus() here selects the entire draft in Photoshop.
+    if (match.field.setSelectionRange) {
+      const pos=match.start+p.text.length;
+      try { match.field.setSelectionRange(pos,pos); } catch (_) {}
+    }
+    status("已填入「"+p.name+"」。");
+  }
+  function showMatches(id) {
+    dismiss();
+    if (composing || isBusy() || active || locked) return;
+    const field=find(id), mode=getMode();
+    if (!mode || (id==="inpaintPrompt")!==(mode==="inpaint")) return;
+    const text=String(field.value || "");
+    // Spectrum can report an unavailable selection as -1 or a pair of zeros.
+    let caret=text.length;
+    try {
+      const start=field.selectionStart, end=field.selectionEnd;
+      if (Number.isInteger(start) && start>=0 && start<=text.length) {
+        if (Number.isInteger(end) && end>=0 && end!==start) return;
+        if (start>0) caret=start;
+      }
+    } catch (_) {}
+    const match=lib.suggest(state,mode,text,caret);
+    if (!match) return;
+    const area=find("app").getBoundingClientRect(), box=field.getBoundingClientRect();
+    const bottom=Number.isFinite(box.bottom) ? box.bottom : box.top+box.height;
+    const below=(Number.isFinite(area.bottom) ? area.bottom : area.top+area.height)-bottom;
+    const above=box.top-area.top;
+    const up=below<match.rows.length*30+12 && above>below;
+    const count=Math.min(match.rows.length,Math.floor(((up ? above : below)-12)/30));
+    if (count<1 || box.width<80) return;
+    match.rows=match.rows.slice(0,count);
+    results={...match,field,id,mode,top:box.top,width:box.width,viewport:area.bottom};
+    field.setAttribute("aria-expanded","true");
+    popup.style.width=box.width+"px";
+    popup.style.height=(count*30+8)+"px";
+    popup.style.left=(box.left-area.left)+"px";
+    popup.style.top=(up ? above-count*30-11 : bottom-area.top+3)+"px";
+    match.rows.forEach((p,i)=>{
+      const item=el(popup,"div","plOption");
+      item.setAttribute("role","option");
+      item.setAttribute("id","promptOption"+i);
+      item.setAttribute("title",p.text);
+      el(item,"span","plOptionName",p.name);
+      const source=state.favorites.includes(p.id) ? "收藏" : p.mode ? "我的" : p.group;
+      el(item,"span","plSource",source);
+      item.addEventListener("mousedown",event=>event.preventDefault());
+      item.addEventListener("click",()=>accept(i));
+    });
+    popup.style.display="block";
+  }
+  function keys(field,event) {
+    if (!results || results.field!==field || composing || event.isComposing || event.keyCode===229 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const count=results.rows.length;
+    const key=({27:"Escape",40:"ArrowDown",38:"ArrowUp",13:"Enter"})[event.keyCode] || event.key;
+    if (key==="Escape" || key==="Esc") dismiss();
+    else if (key==="ArrowDown" || key==="Down") mark((highlighted+1)%count);
+    else if (key==="ArrowUp" || key==="Up") mark(highlighted<0 ? count-1 : (highlighted+count-1)%count);
+    else if ((key==="Enter" || key==="Return") && highlighted>=0) {
+      event.preventDefault();
+      return accept(highlighted);
+    } else { dismiss(); return; }
+    event.preventDefault();
+  }
+  function toolbarIcon(bar,id,save) {
+    const label=save ? "保存提示词" : "打开提示词库";
+    const action=control(bar,label,()=>open(id,save),"",true);
+    action.className="plIcon";
+    action.textContent="";
+    action.setAttribute("title",label);
+    action.setAttribute("aria-haspopup","dialog");
+    for (const tone of ["light","dark"]) {
+      const img=el(action,"img","plGlyph plGlyph-"+tone);
+      img.setAttribute("aria-hidden","true");
+      img.setAttribute("alt","");
+      img.src="icons/prompt-"+(save ? "save" : "book")+"-"+tone+".png";
     }
   }
   for (const id of ["prompt","inpaintPrompt"]) {
     const bar=el(find(id+"Library"),"div","plBar");
     el(bar,"span","plTitle",id==="prompt" ? "提示词" : "重绘提示词");
-    control(bar,"保存",()=>open(id,true));
-    control(bar,"词库",()=>open(id,false));
+    toolbarIcon(bar,id,true);
+    toolbarIcon(bar,id,false);
+    const field=find(id);
+    field.setAttribute("aria-autocomplete","list");
+    field.setAttribute("aria-controls","promptSuggestions");
+    field.setAttribute("aria-expanded","false");
+    // Some native text areas commit paste/IME changes after the keyboard event.
+    // Only observe the focused field. An unchanged value must not reopen a dismissed list.
+    function refresh() {
+      if (composing || active || locked || isBusy()) return;
+      if (watch && watch.field===field) watch.value=field.value;
+      try { showMatches(id); }
+      catch (err) {
+        dismiss();
+        status("提示词联想暂不可用，请使用词库图标。",true);
+        console.warn("Prompt suggestions:",err.message);
+      }
+    }
+    function observe() {
+      if (watch && watch.field===field) return;
+      stopWatching();
+      watch={field,value:field.value,timer:repeat(()=>{
+        if (watch && watch.field===field && field.value!==watch.value) refresh();
+      },140)};
+    }
+    field.addEventListener("focus",observe);
+    field.addEventListener("compositionstart",()=>{composing=field;dismiss();});
+    field.addEventListener("compositionend",()=>{composing=null;refresh();});
+    field.addEventListener("input",event=>{
+      if (event && event.isComposing) { composing=field;dismiss();return; }
+      if (event && event.isComposing===false && composing===field) composing=null;
+      refresh();
+    });
+    field.addEventListener("blur",()=>{
+      if (watch && watch.field===field) stopWatching();
+      if (composing===field) composing=null;
+      const previous=results;
+      delay(()=>{ if (previous && results===previous) dismiss(); },160);
+    });
+    field.addEventListener("click",()=>{observe();dismiss();});
+    field.addEventListener("keydown",event=>keys(field,event));
   }
   return {
+    dismiss() { stopWatching();dismiss(); },
+    layoutChanged() {
+      if (!results) return;
+      const box=results.field.getBoundingClientRect();
+      const area=find("app").getBoundingClientRect();
+      if (box.top!==results.top || box.width!==results.width || area.bottom!==results.viewport) dismiss();
+    },
     async fromResult(text,mode) {
       const existing=state.items.find(p=>p.text===text.trim() && p.mode===mode && !p.append);
       if (existing && state.favorites.includes(existing.id)) return message("该提示词已收藏。");
