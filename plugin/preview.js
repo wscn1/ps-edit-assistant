@@ -1,8 +1,9 @@
 "use strict";
-// Only preview pixels pass through these codecs. Originals are never re-encoded.
+// Inspect full-size decoded pixels before creating the preview. The saved and
+// embedded original is never re-encoded. Optional analysis cannot block it.
 const {dimensions} = require("./mask-editor.js");
 const UPNG = require("./vendor/upng.js");
-function thumbnail(bytes, edge = 640) {
+function thumbnail(bytes, edge = 640, inspect = null) {
   const size = dimensions(bytes);
   if (size.width * size.height > 72000000) throw new Error("图片过大，已保留原图，跳过预览。");
   let image;
@@ -12,6 +13,9 @@ function thumbnail(bytes, edge = 640) {
     const decoded = UPNG.decode(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
     if(decoded.tabs.acTL)throw new Error("动态图片不生成预览。");
     image={width:decoded.width,height:decoded.height,data:new Uint8Array(UPNG.toRGBA8(decoded)[0])};
+  }
+  if (inspect && image.width===size.width && image.height===size.height) {
+    try { inspect(image); } catch (_) { /* Fall back to geometric placement. */ }
   }
   const scale = Math.min(1,edge/Math.max(image.width,image.height));
   const width=Math.max(1,Math.round(image.width*scale)), height=Math.max(1,Math.round(image.height*scale));

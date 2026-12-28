@@ -48,15 +48,17 @@ function placement(source, content, placed, frame) {
   const placedWidth = placed.right - placed.left;
   const placedHeight = placed.bottom - placed.top;
   if (![source.width,source.height,contentWidth,contentHeight,placedWidth,placedHeight].every(v=>Number.isFinite(v)&&v>0)) throw new Error("生成图像的画布或可见内容边界无效。");
-  const desired = Math.max(frame.width/source.width,frame.height/source.height);
   const currentX = placedWidth/contentWidth;
   const currentY = placedHeight/contentHeight;
   if (Math.abs(currentX/currentY-1)>0.03) throw new Error("置入图像的缩放比例异常，已停止贴回以免拉伸。");
+  // Older hosts only expose visible bounds. Keep any transparent padding
+  // relative to the embedded canvas, never stretch the visible subject to fit.
+  const target = framePlacement({left:0,top:0,width:source.width,height:source.height},frame);
+  const sx=target.scaleX/100, sy=target.scaleY/100;
   return {
-    scaleX:desired/currentX*100,
-    scaleY:desired/currentY*100,
-    left:frame.bounds.left+(frame.width-source.width*desired)/2+content.left*desired,
-    top:frame.bounds.top+(frame.height-source.height*desired)/2+content.top*desired
+    scaleX:target.scaleX/currentX,scaleY:target.scaleY/currentY,
+    left:target.left+content.left*sx,top:target.top+content.top*sy,
+    width:contentWidth*sx,height:contentHeight*sy
   };
 }
 function smartFrame(transform) {
@@ -68,11 +70,53 @@ function smartFrame(transform) {
     return null;
   return {left:x0,top:y0,width,height};
 }
+// Match the exact selection only for small raster rounding differences.
+// At most one pixel per side, and never force a different composition to fit.
+function nearFrame(placed,frame) {
+  const sx=frame.width/placed.width,sy=frame.height/placed.height;
+  return Math.max(sx,sy)<=1.0025*Math.min(sx,sy) &&
+    Math.max(placed.width*sy-frame.width,placed.height*sx-frame.height)<=2+1e-7;
+}
 function framePlacement(placed, frame) {
   if (!placed || ![placed.left,placed.top,placed.width,placed.height].every(Number.isFinite) ||
       placed.width <= 0 || placed.height <= 0) throw new Error("智能对象画布边界无效。");
   const scale = Math.max(frame.width/placed.width,frame.height/placed.height);
-  const width = placed.width*scale, height = placed.height*scale;
-  return {scale:scale*100,left:frame.bounds.left+(frame.width-width)/2,top:frame.bounds.top+(frame.height-height)/2};
+  let width=placed.width*scale,height=placed.height*scale,dx=0,dy=0;
+  if(frame.editFit && nearFrame(placed,frame)) {
+    width=frame.width;height=frame.height;
+    const fix=frame.correction;
+    if(frame.percent>0 && fix && [fix.scale,fix.dx,fix.dy].every(Number.isFinite) &&
+       Math.abs(fix.scale-1)<=.00251 && Math.abs(fix.dx)+Math.abs(fix.scale-1)*width/2<=2 &&
+       Math.abs(fix.dy)+Math.abs(fix.scale-1)*height/2<=2) {
+      width*=fix.scale;height*=fix.scale;dx=fix.dx;dy=fix.dy;
+    }
+  }
+  return {width,height,scaleX:width/placed.width*100,scaleY:height/placed.height*100,
+    left:frame.bounds.left+(frame.width-width)/2+dx,top:frame.bounds.top+(frame.height-height)/2+dy};
 }
-module.exports = { geometry, mask, maskRows, request, verifyTarget, placement, smartFrame, framePlacement };
+
+// Photoshop may round a separate layer.scale / layer.translate to whole
+// pixels. A single embedded placeEvent accepts fractional dimensions and
+// offsets, relative to the initial auto-fit and the centre of the document.
+function editPlacePlan(frame) {
+  const fix=frame.correction;
+  if(!frame.editFit || !frame.percent || !fix)return null;
+  const source={left:0,top:0,width:fix.sourceWidth,height:fix.sourceHeight};
+  if(![source.width,source.height,frame.documentWidth,frame.documentHeight].every(n=>Number.isInteger(n)&&n>0) ||
+     !nearFrame(source,frame))return null;
+  const target=framePlacement(source,frame);
+  const fit=Math.min(1,frame.documentWidth/source.width,frame.documentHeight/source.height);
+  return {target,scaleX:target.scaleX/fit,scaleY:target.scaleY/fit,
+    dx:target.left+target.width/2-frame.documentWidth/2,dy:target.top+target.height/2-frame.documentHeight/2};
+}
+function refinePlacePlan(plan,actual) {
+  const t=plan.target;
+  const x=t.left-actual.left,y=t.top-actual.top,w=t.width-actual.width,h=t.height-actual.height;
+  if(Math.max(Math.abs(x),Math.abs(y),Math.abs(x+w),Math.abs(y+h))<.02)return null;
+  // Fit-on-place preferences, resolution and artboards may alter the starting
+  // canvas. Derive the actual baseline from the first embedded object.
+  return {target:t,scaleX:plan.scaleX*t.width/actual.width,scaleY:plan.scaleY*t.height/actual.height,
+    dx:plan.dx+x+w/2,dy:plan.dy+y+h/2};
+}
+module.exports = { geometry, mask, maskRows, request, verifyTarget, placement, smartFrame, framePlacement, nearFrame,
+  editPlacePlan, refinePlacePlan };

@@ -116,7 +116,7 @@ test("FLUX image-to-image sends count and LoRA in one workflow invocation",async
 });
 
 test("batch downloads are ordered and resume after partial failure without duplicate saved images",async()=>{
- const original=global.fetch,seen=[],downloads=[],completed=new Set();let fail=true;
+ const original=global.fetch,seen=[],downloads=[],phases=[],completed=new Set();let fail=true;
  const items=[1,2,3].map(n=>({nodeId:"3",outputType:"png",url:"https://rh-123.cos.ap-beijing.myqcloud.com/"+n+".png"}));
  try {
   global.fetch=async(url)=>{
@@ -126,10 +126,12 @@ test("batch downloads are ordered and resume after partial failure without dupli
    return response(null);
   };
   const receive=async(image,index,total)=>{seen.push(index);assert.equal(total,3);assert.deepEqual(image.bytes,png);};
-  await assert.rejects(rh.query("key","batch","img2img",null,receive,completed),/网络/);
+  const downloading=(index,count)=>{assert.equal(downloads.length,phases.length);phases.push([index,count]);};
+  await assert.rejects(rh.query("key","batch","img2img",null,receive,completed,downloading),/网络/);
   assert.deepEqual(seen,[0]);assert.deepEqual([...completed],[0]);
   fail=false;
-  await rh.query("key","batch","img2img",null,receive,completed);
+  await rh.query("key","batch","img2img",null,receive,completed,downloading);
+  assert.deepEqual(phases,[[0,3],[1,3],[1,3],[2,3]]);
   assert.deepEqual(seen,[0,1,2]);
   assert.equal(downloads.filter(url=>url.endsWith("1.png")).length,1);
  }finally{global.fetch=original;}

@@ -16,7 +16,12 @@ const polling = require("./polling.js");
 const updates = require("./updates.js");
 const pluginVersion = require("./manifest.json").version;
 const promptPanel = require("./prompt-panel.js");
-let library;
+const maskDialog = require("./mask-dialog.js");
+const generation = require("./generation.js");
+const panelUi = require("./panel-ui.js").create(document);
+let library, ratioPicker, loraPicker;
+let generateRatio = "auto";
+let activeRun = null, panelVisible = true, openTools = null;
 const history = [];
 let upscaleReference = null;
 let referenceButtons = [];
@@ -36,13 +41,16 @@ let accountOpen = false;
 let advancedOpen = false;
 let advancedApp = null;
 let advancedSource = null;
-let inpaintStrokes = [];
-let activeStroke = null;
-let loraNames = [lora.DEFAULT];
-let selectedLora = lora.DEFAULT;
-const loraSelections = {};
 let runninghubTask = null;
 let pollControl = null;
+let cleanup;
+function mountResults(){
+  return require("./session-results.js").mount({
+    document,ui:panelUi,history,isBusy:()=>busy,
+    isProtected:entry=>!!runninghubTask && runninghubTask.entries.includes(entry),
+    guarded,remove:deleteResult,closeTools:closeResultTools,status
+  });
+}
 const advancedButtons = [];
 let imagePasteEventAt = 0;
 let availableRelease = null;
@@ -97,8 +105,49 @@ function drawAdvancedCrown() {
     context.fillRect(4, 20, 16, 2);
   } catch (_) { $("crownFallback").style.display = "block"; canvas.style.display = "none"; }
 }
-function status(text, error) { $("status").textContent = text; $("status").className = error ? "error" : ""; }
+function status(text,error=false){
+  const line=$("status");
+  line.textContent=text;
+  line.className=error?"error":"";
+  line.style.display=text?"block":"none";
+}
+// Animate only the action that the user invoked. The active control still
+// shows the phase while a task ID and pause button are available underneath.
+function drawRun(){
+  const run=activeRun;
+  if(!run || !panelVisible)return;
+  panelUi.progress(run.node,run.phase,(Date.now()-run.start)/1000);
+  if(run.timer==null && typeof setInterval==="function")run.timer=setInterval(drawRun,1000);
+}
+function stopRunDisplay(){
+  if(!activeRun)return;
+  if(activeRun.timer!=null)clearInterval(activeRun.timer);
+  activeRun.timer=null;
+  panelUi.clearProgress(activeRun.node);
+}
+function phase(text){
+  if(!activeRun)return;
+  activeRun.phase=text;
+  drawRun();
+}
+function runControls(){
+  const standard=$("run"),advanced=$("advancedRun");
+  const active=activeRun?.node;
+  const selection=references.some(r=>r.snapshot);
+  const label=mode==="upscale"?"开始智能超清":mode==="generate"?"生成图片":selection?"编辑并贴回选区":"开始图像编辑";
+  if(active!==standard)panelUi.label(standard,label);
+  if(active!==advanced)panelUi.label(advanced,"开始"+(advancedApp?advancedApp.action:"处理"));
+  standard.style.display=upscaleTask && mode==="upscale" && active!==standard?"none":"flex";
+  advanced.style.display=runninghubTask && active!==advanced?"none":"flex";
+  panelUi.disable(standard,busy||!!(upscaleTask&&mode==="upscale"));
+  panelUi.disable(advanced,busy||!!runninghubTask);
+}
+function protectDocument(snapshot){
+  if(activeRun)status(snapshot?"将自动贴回，请勿修改原文档。":"");
+}
 function toggleAccount(open) {
+  cleanup.reset();
+  library?.dismiss();
   accountOpen = open;
   $("accountPanel").style.display = open ? "block" : "none";
   $("toggleAccount").textContent = open ? "收起账号" : "账号设置";
@@ -106,6 +155,9 @@ function toggleAccount(open) {
 function toggleAdvanced(open) {
   if (busy) return;
   if (library) library.dismiss();
+  cleanup.reset();
+  ratioPicker?.close();
+  closeResultTools();
   advancedOpen = open;
   $("standardPanel").style.display = open ? "none" : "block";
   $("advancedPanel").style.display = open ? "block" : "none";
@@ -114,27 +166,20 @@ function toggleAdvanced(open) {
 function selectAdvancedApp(id) {
   if (busy) return;
   if (library) library.dismiss();
+  cleanup.reset();
+  closeResultTools();
   advancedApp = runninghub.app(id);
   $("recoverBox").style.display = "none";
   $("recoverToggle").textContent = "按任务 ID 取回结果";
   $("recoverId").value = "";
   $("advancedTitle").textContent = advancedApp.name;
   $("advancedWork").style.display = "block";
-  $("advancedRun").textContent = "开始" + advancedApp.action;
+  runControls();
   $("inpaintOptions").style.display = id === "inpaint" ? "block" : "none";
-  $("advancedMaskOverlay").style.display = id === "inpaint" ? "block" : "none";
-  $("loraOptions").style.display = ["inpaint","flux","img2img"].includes(id) ? "block" : "none";
-  $("loraToggle").style.display = id === "inpaint" ? "flex" : "none";
+  $("advancedBlendGroup").style.display = id === "inpaint" ? "none" : "block";
+  loraPicker.workflow(advancedApp);
   $("batchOptions").style.display = id === "img2img" ? "block" : "none";
   $("img2imgOptions").style.display = id === "img2img" ? "block" : "none";
-  const fallback = advancedApp.defaultLora || lora.DEFAULT;
-  if (!loraNames.includes(fallback)) loraNames.push(fallback);
-  let saved; try { saved=window.localStorage.getItem("lora-selected-"+id); } catch (_) {}
-  selectedLora = loraSelections[id] || (loraNames.includes(saved) ? saved : fallback);
-  $("loraAdd").style.display="none";
-  renderLoraNames();
-  setTimeout(syncMaskOverlay,0);
-  $("advancedBlendLabel").textContent = id === "inpaint" ? "笔触边缘过渡" : "贴回边缘过渡";
   advancedButtons.forEach(button => { button.className = button.appId === id ? "active" : ""; });
   if (id === "inpaint" && !advancedSource && ps.app.documents.length && ps.app.activeDocument.selection.bounds)
     return guarded(advancedSelection);
@@ -152,55 +197,105 @@ function renderAdvancedApps() {
 }
 function setMode(next, force = false) {
   if (busy && !force) return;
+  cleanup.reset();
+  closeResultTools();
   mode = next;
+  $("referenceTitle").textContent=mode==="generate"?"参考图（可选）":"参考图";
+  $("ratioOptions").style.display=mode==="generate"?"block":"none";
+  ratioPicker?.render(generateRatio);
   for (const [id, value] of [["modeEdit","edit"],["modeGenerate","generate"],["modeUpscale","upscale"]]) {
     $(id).className = mode === value ? "mode active" : "mode";
     $(id).setAttribute("aria-pressed", mode === value ? "true" : "false");
   }
-  $("backgroundOptions").style.display = mode === "upscale" ? "none" : "block";
+  $("backgroundOptions").style.display = mode === "upscale" ? "none" : "flex";
   $("upscaleOptions").style.display = mode === "upscale" ? "block" : "none";
   $("promptArea").style.display = mode === "upscale" ? "none" : "block";
   $("prompt").setAttribute("placeholder", mode === "edit" ? "例如：保持图1背景不变，参考图2的车辆细节修复图1车身。" : "描述画面，可用图1、图2指定参考内容…");
   referenceState();
   setBusy(false);
 }
+let discardPrompt=null;
+function taskReceipt(id,task){
+  const receipt=$(id);
+  receipt.style.display=task?"block":"none";
+  receipt.textContent=task?task.label+" · 任务 "+(task.taskId||task.id)+
+    (task.total?"\n已取回 "+task.completed.size+" / "+task.total+" 张":""):"";
+}
 function setBusy(value) {
   busy = value;
-  if (library) library.dismiss();
-  ["loraSelect", "loraCancel", "batchAmount", "img2imgDenoise", "run", "modeUpscale", "cvKey", "rhKey", "detail", "res4k", "res8k", "modeEdit", "modeGenerate", "blendPercent", "advancedBlendPercent", "saveKey", "forgetKey", "addReference", "useSelection", "pasteReference", "clearReference", "prompt", "apiKey", "transparent", "advancedToggle", "advancedBack", "advancedSelection", "advancedUpload", "advancedPaste", "advancedRun", "inpaintPrompt", "inpaintDenoise", "inpaintBrush", "inpaintUseLora", "inpaintLoraName", "inpaintSaveLora", "inpaintRemoveLora", "inpaintUndo", "inpaintClear"].forEach(id => { $(id).disabled = value; });
+  discardPrompt=null;
+  taskReceipt("advancedReceipt",runninghubTask);
+  taskReceipt("upscaleReceipt",upscaleTask);
+  if(value)cleanup.reset();
+  library?.dismiss();
+  runControls();
+  ratioPicker?.disable(value);
+  loraPicker?.setBusy(value);
+  ["batchAmount","img2imgDenoise","modeUpscale","cvKey","rhKey","detail","res4k","res8k","modeEdit",
+    "modeGenerate","blendPercent","advancedBlendPercent","saveKey","forgetKey","addReference","useSelection",
+    "pasteReference","clearReference","prompt","apiKey","transparent","advancedToggle","advancedBack","advancedSelection",
+    "advancedUpload","advancedPaste","inpaintPrompt","inpaintDenoise","inpaintEdit","inpaintBlendPercent"
+  ].forEach(id=>{$(id).disabled=value;});
   referenceButtons.forEach(button => { button.disabled = value; });
   advancedButtons.forEach(button => { button.disabled = value; });
-  for(const button of $("inpaintLoraList").children)button.disabled=value;
-  historyButtons.forEach(button => { button.disabled = value; });
+  historyButtons.forEach(button=>panelUi.disable(button,value));
+  cleanup.refresh();
   $("discardUpscale").style.display = upscaleTask ? "block" : "none";
   $("discardUpscale").disabled = !upscaleTask || (value && (!pollControl || pollControl.kind !== "upscale"));
   $("discardUpscale").textContent = value && pollControl && pollControl.kind === "upscale" ? "暂停查询（保留任务）" : "放弃任务记录";
   $("resumeUpscale").disabled = value || !upscaleTask;
-  $("resumeUpscale").style.display = upscaleTask ? "block" : "none";
+  $("resumeUpscale").style.display = upscaleTask && !value ? "block" : "none";
   $("recoverToggle").style.display = runninghubTask ? "none" : "block";
   if (runninghubTask) {
     $("recoverBox").style.display = "none";
     $("recoverToggle").textContent = "按任务 ID 取回结果";
   }
   $("recoverToggle").disabled = $("recoverId").disabled = $("recoverRun").disabled = !!value || !!runninghubTask;
-  $("advancedResume").style.display = runninghubTask ? "block" : "none";
+  $("advancedResume").style.display = runninghubTask && !value ? "block" : "none";
   $("advancedDiscard").style.display = runninghubTask ? "block" : "none";
   $("advancedResume").disabled = value || !runninghubTask;
   $("advancedDiscard").disabled = !runninghubTask || (value && (!pollControl || pollControl.kind !== "runninghub"));
   $("advancedDiscard").textContent = value && pollControl && pollControl.kind === "runninghub" ? "暂停查询（保留任务）" : "放弃任务记录";
-  $("advancedRun").textContent = value ? "正在处理…" : "开始" + (advancedApp ? advancedApp.action : "处理");
-  $("run").textContent = value ? "正在处理…" : mode === "edit" ? (references.some(r=>r.snapshot) ? "编辑并贴回选区" : "开始图像编辑") : mode === "upscale" ? "开始智能超清" : "生成图片";
 }
 function pausePoll(kind) {
   if (!polling.pause(pollControl,kind)) return false;
   status("已暂停查询，任务 ID 已保留，可稍后继续查询。服务端可能仍在处理。");
   return true;
 }
-async function guarded(action) {
+function discardQuery(kind) {
+  if(pausePoll(kind)||busy)return;
+  const rh=kind==="runninghub",task=rh?runninghubTask:upscaleTask;
+  if(!task)return;
+  if(!discardPrompt||discardPrompt.task!==task||Date.now()>discardPrompt.until){
+    discardPrompt={task,until:Date.now()+8000};
+    status("仅清除本机记录，服务端仍可能执行并计费。确定放弃请在 8 秒内再次点击。",true);
+    return;
+  }
+  if(rh)runninghubTask=null;else upscaleTask=null;
+  setBusy(false);
+  status("已放弃本机记录，服务端任务不会取消。");
+}
+function queryFailure(error){
+  if(error.terminal)return error;
+  const reason=error.message||"连接中断";
+  return new Error(reason+"\n任务已保留，继续查询无需重新提交。");
+}
+async function guarded(action,runNode=null) {
   if (busy) return;
-  setBusy(true);
-  try { await action(); } catch (err) { status(err.message || "操作失败，请重试。", true); }
-  finally { setBusy(false); }
+  try {
+    if(runNode){
+      activeRun={node:runNode,phase:"准备中",start:Date.now()};
+      status("");
+    }
+    setBusy(true);
+    drawRun();
+    await action();
+  } catch (err) { status(err.message || "操作失败，请重试。", true); }
+  finally {
+    stopRunDisplay();
+    activeRun=null;
+    setBusy(false);
+  }
 }
 function referenceState() {
   const host = $("references");
@@ -268,7 +363,7 @@ async function addReferenceBytes(bytes,name,snapshot) {
   referenceState();
 }
 async function useSelection() {
-  const snapshot=await selectionEdit.capture(Number($("blendPercent").value));
+  const snapshot=await selectionEdit.capture(Number($("blendPercent").value),mode==="edit" && !$("transparent").checked);
   const compatibility=snapshot.captureMode==="compatibility";
   const bytes=core.decode(snapshot.image.split(",")[1]);delete snapshot.image;
   await addReferenceBytes(bytes,"选区快照",snapshot);
@@ -356,15 +451,15 @@ async function generate() {
   await refreshSelectionReference();
   const apiKey = $("apiKey").value.trim();
   const userPrompt = $("prompt").value.trim();
-  const input = fixedInput({ prompt: userPrompt, transparent: $("transparent").checked, watermark: false, images: references.map(r => r.data) });
-  const body = core.buildRequest(input);
-  const started = Date.now();
-  const timer = setInterval(() => status("正在生成 · " + Math.floor((Date.now() - started) / 1000) + " 秒\n可继续编辑 Photoshop；结果返回后手动置入。"), 1000);
-  let next;
-  try { next = await core.generate(apiKey, body, () => status("正在连接火山引擎…")); }
-  finally { clearInterval(timer); }
-  await showResult(next, "图像生成", null, Date.now()-started, userPrompt, "generate");
-  status("生成完成。");
+  const body = core.buildRequest(fixedInput({prompt:userPrompt,aspectRatio:generateRatio,
+    transparent:$("transparent").checked,watermark:false,images:references.map(r=>r.data)}));
+  const started=Date.now();
+  status("");
+  phase("生成中");
+  const next=await core.generate(apiKey,body);
+  const elapsed=Date.now()-started;
+  phase("保存结果");
+  await showResult(next,"图像生成",null,elapsed,userPrompt,"generate");
 }
 async function writeTemp(bytes, type) {
   const folder = await fs.getTemporaryFolder();
@@ -391,71 +486,202 @@ function button(parent, text, action) {
   parent.appendChild(node); historyButtons.push(node);
   return node;
 }
-async function showResult(next, label, snapshot, elapsedMs, prompt = "", sourceMode = "upscale") {
-  const file = await writeTemp(next.bytes, next.type);
-  const entry = {file, type:next.type, label, snapshot, elapsedMs, prompt, sourceMode};
-  history.unshift(entry);
-  const card = document.createElement("div"); card.className = "resultCard";
-  const title = document.createElement("p"); title.className = "hint";
-  title.textContent = label + " · 耗时 " + (Math.max(0,elapsedMs)/1000).toFixed(1) + " 秒";
-  card.appendChild(title);
-  if (prompt) {
-    const promptText = document.createElement("p"); promptText.className = "resultPrompt"; promptText.textContent = prompt; card.appendChild(promptText);
-    const reuse = document.createElement("button"); reuse.className = "small reusePrompt"; reuse.textContent = "复用提示词";
-    reuse.addEventListener("click", () => { if (busy) return; if(entry.sourceMode==="inpaint"){toggleAdvanced(true);selectAdvancedApp("inpaint");$("inpaintPrompt").value=entry.prompt;}else{toggleAdvanced(false);setMode(entry.sourceMode);$("prompt").value=entry.prompt;} status("提示词已填入，可继续修改。"); });
-    card.appendChild(reuse); entry.reuse = reuse; historyButtons.push(reuse);
-  }
-  const preview = document.createElement("img"); preview.className = "resultPreview"; preview.alt = label;
+function closeResultTools(){
+  if(!openTools || activeRun?.node===openTools.progress)return;
+  openTools.panel.style.display="none";
+  openTools.trigger.setAttribute("aria-expanded","false");
+  openTools=null;
+}
+function toggleTools(panel,trigger,progress=null){
+  if(busy)return;
+  const close=openTools?.panel===panel;
+  closeResultTools();
+  if(close)return;
+  panel.style.display="block";
+  trigger.setAttribute("aria-expanded","true");
+  openTools={panel,trigger,progress};
+}
+function durationText(ms){
+  if(!Number.isFinite(ms)||ms<0)return "";
+  if(ms<1000)return "<1 秒";
+  const seconds=Math.round(ms/1000);
+  if(seconds<60)return seconds+" 秒";
+  return Math.floor(seconds/60)+" 分"+(seconds%60?" "+seconds%60+" 秒":"");
+}
+function resultIcon(row,name,label,action){
+  const control=panelUi.iconButton(name,label,action,name==="more"?18:20);
+  panelUi.disable(control,busy);
+  row.appendChild(control);
+  historyButtons.push(control);
+  return control;
+}
+function mountUpscaleShortcut(entry,row){
+  const wrap=panelUi.element("div","resultTools");
+  wrap.style.display="none";
+  entry.card.appendChild(wrap);
+  const line=panelUi.element("div","resultConfirmation");
+  wrap.appendChild(line);
+  const cancel=button(line,"取消",closeResultTools);
+  const confirm=panelUi.element("div","runControl");
+  const trigger=resultIcon(row,"hi","智能超清",()=>{
+    if(upscaleTask){
+      toggleAdvanced(false);
+      setMode("upscale");
+      status("已有超清任务，请继续查询原任务。");
+      $("resumeUpscale").scrollIntoView?.({block:"nearest"});
+      return;
+    }
+    panelUi.label(confirm,"开始 "+resolution.toUpperCase()+" 超清");
+    toggleTools(wrap,trigger,confirm);
+  });
+  trigger.setAttribute("aria-expanded","false");
+  panelUi.activate(confirm,()=>{
+    if(openTools?.panel!==wrap||entry.removed||busy)return;
+    cancel.style.display="none";
+    return guarded(()=>startUpscale(entry),confirm).finally(()=>{
+      cancel.style.display="block";
+      closeResultTools();
+    });
+  });
+  line.appendChild(confirm);
+  historyButtons.push(confirm);
+}
+function reusePrompt(entry){
+  if(busy||entry.removed)return;
+  closeResultTools();
+  const inpaint=entry.sourceMode==="inpaint";
+  toggleAdvanced(inpaint);
+  if(inpaint)selectAdvancedApp("inpaint");else setMode(entry.sourceMode);
+  const field=$(inpaint?"inpaintPrompt":"prompt");
+  field.value=entry.prompt;
+  status("");
+  field.focus?.();
+  field.scrollIntoView?.({block:"nearest"});
+}
+async function showResult(next,label,snapshot,elapsedMs,prompt="",sourceMode="upscale",batchIndex=0){
+  const file=await writeTemp(next.bytes,next.type);
+  const entry={file,type:next.type,label,snapshot,elapsedMs,prompt,sourceMode};
+  const duration=durationText(elapsedMs);
+  const standard=sourceMode==="edit"||sourceMode==="generate";
+  const aspect=sourceMode==="generate" ? (generateRatio==="auto"?"自动":generateRatio) : "";
+  const captionText=standard?"Seedream 5.5":label;
+  const summary=[standard?label+" · "+captionText:label,aspect&&"画幅 "+aspect,duration&&"耗时 "+duration].filter(Boolean).join(" · ");
+  const card=panelUi.element("div","resultCard");
+  const preview=panelUi.element("img","resultPreview");
+  preview.alt=label;
+  preview.setAttribute("title",summary);
   preview.addEventListener("load",schedulePreviews);
   card.appendChild(preview);
-  const row = document.createElement("div"); row.className = "resultActions"; card.appendChild(row);
-  entry.card = card; entry.preview = preview; entry.title = title; entry.buttons = [];
-  const firstButton = historyButtons.length;
-  button(row,"置入",()=>importImage(entry,false));
-  button(row,"新文档",()=>importImage(entry,true));
-  button(row,"保存",()=>saveImage(entry));
-  if (!runninghub.APPS[entry.sourceMode]) button(row,"超清",()=>startUpscale(entry));
-  if (snapshot) {
-    entry.retry = button(row,"重试贴回",()=>pastePending(entry));
+  const footer=panelUi.element("div","resultFooter");
+  const caption=panelUi.element("span","hint resultCaption",captionText);
+  caption.setAttribute("title",summary);
+  footer.appendChild(caption);
+  if(duration){
+    const timing=panelUi.element("div","hint resultTime");
+    timing.setAttribute("aria-label","任务耗时 "+duration);
+    timing.appendChild(panelUi.icon("clock",14));
+    timing.appendChild(panelUi.element("span","resultDuration",duration));
+    footer.appendChild(timing);
   }
-  if (prompt) button(row,"收藏提示词",()=>library.fromResult(entry.prompt,entry.sourceMode));
-  button(row,"删除",()=>deleteResult(entry));
-  entry.buttons = historyButtons.slice(firstButton); if (entry.reuse) entry.buttons.push(entry.reuse);
+  card.appendChild(footer);
+  const row=panelUi.element("div","resultIcons");
+  card.appendChild(row);
+  Object.assign(entry,{card,preview,caption,resultRow:row});
+  const firstButton=historyButtons.length;
+  resultIcon(row,"place","置入当前文档",()=>guarded(()=>importImage(entry,false)));
+  resultIcon(row,"file","打开为新文档",()=>guarded(()=>importImage(entry,true)));
+  resultIcon(row,"save","保存原图",()=>guarded(()=>saveImage(entry)));
+  if(!runninghub.APPS[sourceMode])mountUpscaleShortcut(entry,row);
+  const tools=panelUi.element("div","resultTools");
+  tools.style.display="none";
+  const more=resultIcon(row,"more","更多操作",()=>toggleTools(tools,more));
+  more.setAttribute("aria-expanded","false");
+  tools.appendChild(panelUi.element("p","hint resultMeta",summary));
+  if(prompt){
+    tools.appendChild(panelUi.element("p","resultPrompt",prompt));
+    const extras=panelUi.element("div","resultExtras");
+    const reuse=panelUi.element("button","small","复用提示词");
+    reuse.addEventListener("click",()=>reusePrompt(entry));
+    extras.appendChild(reuse);
+    tools.appendChild(extras);
+    historyButtons.push(reuse);
+  }
+  card.appendChild(tools);
+  if(snapshot && sourceMode==="img2img" && batchIndex>0){
+    entry.placeAtSource=button(card,"贴回原位",()=>pastePending(entry));
+    entry.placeAtSource.className="wide";
+  }
+  entry.buttons=historyButtons.slice(firstButton);
+  history.unshift(entry);
   $("history").insertBefore(card,$("history").firstChild);
-  $("empty").style.display = "none";
-  $("historyCount").textContent = "结果 · " + history.length;
+  cleanup.bind(entry);
   try {
     await new Promise(resolve=>setTimeout(resolve,0));
-    const thumb=require("./preview.js").thumbnail(next.bytes);
+    const inspect=sourceMode==="edit" && snapshot?.editFit && snapshot.edgeSamples && snapshot.percent
+      ? image=>{snapshot.correction=require("./edit-alignment.js").estimate(snapshot.edgeSamples,image,snapshot);}
+      : null;
+    const thumb=require("./preview.js").thumbnail(next.bytes,640,inspect);
     entry.previewFile=await writeTemp(thumb.bytes,"png");
-    preview.style.height=Math.max(90,Math.round(260*thumb.height/thumb.width))+"px";
+    entry.thumbAspect=thumb.height/thumb.width;
+    sizePreview(entry,card.getBoundingClientRect().width);
     preview.style.maxHeight="360px";
-  } catch (_) { preview.style.display="none";title.textContent+=" · 预览不可用，可保存原图"; }
+  } catch (_) {
+    entry.previewFailed=true;
+    preview.style.display="none";
+    caption.textContent="预览不可用，可保存原图";
+    cleanup.refresh();
+  }
   refreshPreviews();
   return entry;
 }
 let previewRefreshTimer=null;
+function sizePreview(entry,width){
+  if(!entry.thumbAspect)return;
+  const height=Math.max(90,Math.min(360,Math.round((width||260)*entry.thumbAspect)));
+  if(entry.previewHeight!==height){
+    entry.preview.style.height=height+"px";
+    entry.previewHeight=height;
+  }
+}
+function releasePreview(entry){
+  entry.previewWanted=false;
+  if(!entry.previewLoaded)return;
+  entry.previewLoaded=false;
+  // In some hosts an empty src is resolved to the panel document URL.
+  // Track availability separately so scrolling back always restores it.
+  if(entry.preview.removeAttribute)entry.preview.removeAttribute("src");
+  else entry.preview.src="";
+}
 function schedulePreviews() {
-  if(previewRefreshTimer!==null)return;
+  if(!panelVisible || previewRefreshTimer!=null)return;
   previewRefreshTimer=setTimeout(()=>{previewRefreshTimer=null;refreshPreviews();},100);
 }
 async function refreshPreviews() {
+  if(!panelVisible)return;
   const viewport=$("scrollArea").getBoundingClientRect();
-  for(const entry of history) {
+  for(const entry of history.slice()) {
+    if(!panelVisible)return;
+    if(entry.removed)continue;
     const bounds=entry.card.getBoundingClientRect();
+    sizePreview(entry,bounds.width);
     const visible=bounds.bottom>=viewport.top-100 && bounds.top<=viewport.bottom+100;
     entry.previewWanted=visible;
-    if(!visible){entry.preview.src="";continue;}
-    if(!entry.previewFile || entry.preview.src || entry.previewLoading)continue;
+    if(!visible){releasePreview(entry);continue;}
+    if(!entry.previewFile || entry.previewLoaded || entry.previewLoading)continue;
     entry.previewLoading=true;
     try {
       const bytes=new Uint8Array(await entry.previewFile.read({format:storage.formats.binary}));
-      if(entry.previewWanted && history.includes(entry))entry.preview.src="data:image/png;base64,"+core.encode(bytes);
+      if(panelVisible && entry.previewWanted && !entry.removed){
+        entry.preview.src="data:image/png;base64,"+core.encode(bytes);
+        entry.previewLoaded=true;
+      }
     } catch (_) {} finally {entry.previewLoading=false;}
   }
 }
 async function deleteResult(entry) {
-  try { await entry.file.delete(); } catch (_) {}
+  // Failed removal must not silently drop the last link to the original.
+  await entry.file.delete();
+  entry.removed=true;
   if(entry.previewFile)try{await entry.previewFile.delete();}catch(_){}
   const index=history.indexOf(entry);
   if(index!==-1)history.splice(index,1);
@@ -465,19 +691,16 @@ async function deleteResult(entry) {
     if(i!==-1)historyButtons.splice(i,1);
   }
   entry.snapshot=null;
-  entry.previewWanted=false;
-  entry.preview.src="";
-  refreshPreviews();
-  $("historyCount").textContent=history.length ? "结果 · "+history.length : "结果";
-  $("empty").style.display=history.length ? "none" : "block";
-  status("");
+  releasePreview(entry);
+  schedulePreviews();
 }
-// Empty reference input uses a fresh selection only for this operation.
-// Keep it implicit so the next run can read the user's latest selection.
+// Only edit and upscale may use an implicit selection. A pure text request
+// never snapshots a visible marquee, even in an open Photoshop document.
 async function runWithSelection() {
-  const action=mode === "edit" ? editSelection : mode === "upscale" ? ()=>startUpscale(null) : generate;
+  if(mode==="generate")return generate();
+  const action=mode==="edit"?editSelection:()=>startUpscale(null);
   if(references.length || !ps.app.documents.length || !ps.app.activeDocument.selection.bounds) return action();
-  const snapshot=await selectionEdit.capture(Number($("blendPercent").value));
+  const snapshot=await selectionEdit.capture(Number($("blendPercent").value),mode==="edit" && !$("transparent").checked);
   const data=snapshot.image;delete snapshot.image;
   const bytes=core.decode(data.split(",")[1]);
   const file=await writeTemp(bytes,"jpeg");
@@ -492,12 +715,12 @@ async function runWithSelection() {
 }
 async function pastePending(entry) {
   if (!entry.snapshot) return;
-  // Keep this marker stable across retries, including a retry after Photoshop
-  // committed the history step but the host did not return a clean response.
+  phase("贴回选区");
+  // Preserve the marker in case a batch alternative was already placed.
   if (!entry.snapshot.pasteToken) entry.snapshot.pasteToken = "#" + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
   let result;
   try { result = await selectionEdit.paste(entry.file, entry.snapshot); }
-  catch (err) { throw new Error("结果已保留，贴回未完成：" + (err && err.message ? err.message : "Photoshop 未提供错误详情") + " 可在对应结果下重试贴回，不会再次调用 API。"); }
+  catch (err) { throw new Error("结果已保留，贴回未完成：" + (err && err.message ? err.message : "Photoshop 未提供错误详情") + " 可从结果区手动置入。"); }
   const original=entry.snapshot;
   const doc=Array.from(ps.app.documents).find(item=>item.id===original.documentID);
   if(doc && doc.activeHistoryState)for(const other of history) {
@@ -507,7 +730,7 @@ async function pastePending(entry) {
   if(doc && doc.activeHistoryState && runninghubTask && entry.batchTaskID===runninghubTask.taskId && runninghubTask.snapshot && runninghubTask.snapshot.historyID===original.historyID)
     runninghubTask.snapshot.historyID=doc.activeHistoryState.id;
   entry.snapshot = null;
-  if (entry.retry) entry.retry.style.display = "none";
+  if(entry.placeAtSource)entry.placeAtSource.style.display="none";
   status(result && result.selectionWarning ? "已贴回；原选区未恢复，请重新框选。" : result && result.alreadyPlaced ? "已确认结果在原文档中，无需重复贴回。" : "已贴回。",!!(result && result.selectionWarning));
 }
 function cvKey() {
@@ -526,10 +749,10 @@ async function startUpscale(entry) {
     source = upscaleReference.file;
     snapshot = validSnapshot(upscaleReference);
   }
-  status("正在准备超清输入…");
+  phase("准备图片");
   const image = await imageFiles.jpeg(source,4096,4700000,true);
   const payload = upscale.body(image,options.resolution,options.detail);
-  status("正在提交智能超清…");
+  phase("提交超清");
   const startedAt = Date.now();
   const id = await upscale.submit(key,payload);
   upscaleTask = {id, snapshot, startedAt, label:"智能超清 · " + options.resolution.toUpperCase()};
@@ -539,21 +762,23 @@ async function resumeUpscale() {
   if (!upscaleTask) return;
   const key = cvKey(), task = upscaleTask;
   const started = Date.now();
+  protectDocument(task.snapshot);
   const control = polling.create("upscale");
   pollControl = control;
   setBusy(true);
   try {
     for (let attempt=0; attempt<120 && Date.now()-started<600000 && !control.cancelled; attempt++) {
-      status("智能超清处理中 · " + Math.floor((Date.now()-started)/1000) + " 秒\n任务 " + task.id + "；请勿修改待贴回的原文档。");
+      phase("超清中");
       let next;
       try { next = await upscale.query(key,task.id,undefined,control.controller.signal); }
-      catch(error) { if(control.cancelled)return; if(error.terminal) upscaleTask=null; throw error; }
+      catch(error) { if(control.cancelled)return; if(error.terminal) upscaleTask=null; throw queryFailure(error); }
       if (control.cancelled) return;
       if (next) {
-        const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"",task.appId);
+        phase("保存原图");
+        const entry = await showResult(next,task.label,task.snapshot,Date.now()-task.startedAt,"","upscale");
         upscaleTask = null;
         if (entry.snapshot) await pastePending(entry);
-        else status("超清完成。");
+        else status("");
         return;
       }
       await polling.delay(control,5000);
@@ -574,13 +799,14 @@ async function editSelection() {
   if (!snapshot && !input.transparent) body.background = "opaque";
   if (!snapshot) body.prompt="图1是编辑主体，图2及后续图片是补充参考。按用户要求编辑图1，只输出编辑结果。"+body.prompt;
   const started = Date.now();
-  const timer = setInterval(() => status("正在编辑选区 · " + Math.floor((Date.now() - started) / 1000) + " 秒\n请勿修改原文档。完成后自动贴回原位置。"), 1000);
-  let next;
-  try { next = await core.generate(apiKey, body); }
-  finally { clearInterval(timer); }
+  protectDocument(snapshot);
+  phase("编辑中");
+  const next=await core.generate(apiKey,body);
+  phase("保存结果");
+  if(snapshot && !input.transparent)snapshot.editFit=true;
   const entry = await showResult(next, "图像编辑", snapshot, Date.now()-started, userPrompt, "edit");
   if(snapshot) await pastePending(entry);
-  else status("编辑完成。");
+  else status("");
 }
 async function importImage(entry, asNewDocument) {
   const targetId = !asNewDocument && ps.app.documents.length ? ps.app.activeDocument.id : null;
@@ -609,28 +835,92 @@ async function saveImage(entry) {
   await file.write(await entry.file.read({ format: storage.formats.binary }), { format: storage.formats.binary });
   status("图片已保存到所选位置。");
 }
+function showMaskSummary() {
+  const mask=advancedSource && advancedSource.mask;
+  const thumb=$("inpaintThumbnail");
+  thumb.style.display=mask?"block":"none";
+  thumb.src=mask?mask.thumbnail:"";
+  $("inpaintEdit").textContent=mask?"编辑蒙版":"绘制蒙版";
+  $("inpaintMaskName").textContent=mask ? "已保存 · "+mask.width+" × "+mask.height : "黑色重绘，白色保留";
+}
+async function releaseAdvanced(source) {
+  if(!source)return;
+  for(const file of [source.file,source.mask && source.mask.file]) {
+    if(file)try { await file.delete(); } catch (_) {}
+  }
+}
 async function chooseAdvancedSource(bytes, name, snapshot=null) {
   const type = core.imageType(bytes);
   if (bytes.length > 30 * 1024 * 1024) throw new Error("输入图片不能超过 30MB。");
-  const file = await writeTemp(bytes, type);
+  const file = await writeTemp(bytes,type);
   const previous = advancedSource;
-  advancedSource = {file, type, name, snapshot};
-  inpaintStrokes=[];
-  activeStroke=null;
-  clearMaskMarks();
-  $("inpaintMaskName").textContent="尚未绘制蒙版";
-  $("advancedSourceName").textContent = name;
-  try { $("advancedSourcePreview").src = snapshot ? "data:image/" + type + ";base64," + core.encode(bytes) : "data:image/jpeg;base64," + await imageFiles.jpeg(file,320,220000,false); $("advancedMaskStage").style.display = "block"; setTimeout(syncMaskOverlay,0); }
-  catch (_) { $("advancedMaskStage").style.display = "none"; }
-  if (previous) { try { await previous.file.delete(); } catch (_) {} }
+  advancedSource = {file, type, name, snapshot, mask:null};
+  showMaskSummary();
+  $("advancedSourceName").textContent=name;
+  const image=$("advancedSourcePreview");
+  image.src="";
+  try {
+    // Keep the full-size source on disk. Only the dialog needs a large image.
+    image.src = snapshot ? "data:image/png;base64,"+core.encode(require("./preview.js").thumbnail(bytes,448).bytes)
+      : "data:image/jpeg;base64,"+await imageFiles.jpeg(file,320,220000,false);
+    $("advancedMaskStage").style.display="block";
+  } catch (_) { $("advancedMaskStage").style.display="none"; }
+  await releaseAdvanced(previous);
+}
+function advancedPercent() {
+  return Number($(advancedApp && advancedApp.id==="inpaint"?"inpaintBlendPercent":"advancedBlendPercent").value);
+}
+async function openInpaintMask() {
+  if(!advancedApp || advancedApp.id!=="inpaint")return;
+  if(library)library.dismiss();
+  if(!advancedSource) {
+    if(ps.app.documents.length && ps.app.activeDocument.selection.bounds)await advancedSelection();
+    else throw Error("请先选取画布区域、上传或粘贴图片。");
+  }
+  const source=advancedSource;
+  if(source.snapshot && selectionIsNewer(source.snapshot)) {
+    if(source.mask)throw Error("画布选区已变化，原蒙版仍保留。请还原选区，或点击「使用画布选区」重新取图。");
+    await advancedSelection();
+    return editSourceMask(advancedSource);
+  }
+  return editSourceMask(source);
+}
+async function editSourceMask(source) {
+  if(source.snapshot)validSnapshot(source,advancedPercent());
+  const bytes=new Uint8Array(await source.file.read({format:storage.formats.binary}));
+  const input=maskEditor.dimensions(bytes);
+  const {width,height}=maskEditor.frame(input.width,input.height);
+  const previous=source.mask;
+  const strokes=await maskDialog.edit({
+    document,width,height,strokes:previous?previous.strokes:[],
+    image:input.width*input.height>9000000 || bytes.length>9*1024*1024
+      ? "data:image/jpeg;base64,"+await imageFiles.jpeg(source.file,1600,4000000,false)
+      : "data:image/"+source.type+";base64,"+core.encode(bytes)
+  });
+  if(!strokes)return;
+  if(source!==advancedSource)throw Error("输入图已变化，请重新绘制蒙版。");
+  status("正在保存黑白蒙版…");
+  const gray=maskEditor.gray(width,height,strokes);
+  if(gray.indexOf(0)<0)throw Error("蒙版没有重绘区域，请用画笔标出需要修改的部分。");
+  const png=maskEditor.encodeGray(width,height,gray);
+  if(png.length>30*1024*1024)throw Error("蒙版超过 30MB，请缩小输入图像。");
+  const scale=Math.min(1,128/Math.max(width,height));
+  const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
+  const thumbnail="data:image/png;base64,"+core.encode(maskEditor.encodeGray(w,h,maskEditor.gray(w,h,strokes)));
+  // Commit only after a successful write. Cancel and I/O errors keep the last file.
+  const file=await writeTemp(png,"png");
+  source.mask={file,strokes,width,height,thumbnail};
+  showMaskSummary();
+  if(previous)try { await previous.file.delete(); } catch (_) {}
+  status("蒙版已保存在本次输入中，开始局部重绘时才会提交。");
 }
 async function advancedSelection() {
-  const snapshot = await selectionEdit.capture(Number($("advancedBlendPercent").value));
+  const snapshot = await selectionEdit.capture(advancedPercent());
   const compatibility=snapshot.captureMode==="compatibility";
   const bytes = core.decode(snapshot.image.split(",")[1]);
   delete snapshot.image;
   await chooseAdvancedSource(bytes, "画布选区", snapshot);
-  status(compatibility ? "已选取画布区域（兼容快照模式）。" : "已选取画布区域。");
+  if(!activeRun)status(compatibility ? "已选取画布区域（兼容快照模式）。" : "已选取画布区域。");
 }
 async function advancedUpload() {
   const file = await pickImageFiles(false);
@@ -645,137 +935,61 @@ async function advancedPaste() {
   await chooseAdvancedSource(bytes, "粘贴图片");
   status("已从剪贴板选择图片。");
 }
-function clearMaskMarks() {
-  const host=$("advancedMaskOverlay");
-  while(host.firstChild)host.removeChild(host.firstChild);
-}
-function drawMaskPoint(point,size) {
-  const host=$("advancedMaskOverlay"),rect=host.getBoundingClientRect();
-  if(!rect.width||!rect.height)return;
-  const diameter=Math.max(3,Math.min(rect.width,rect.height)*size/100);
-  const mark=document.createElement("span");
-  mark.className="paintMark";
-  mark.style.width=diameter+"px";mark.style.height=diameter+"px";
-  mark.style.left=(point.x*rect.width-diameter/2)+"px";
-  mark.style.top=(point.y*rect.height-diameter/2)+"px";
-  host.appendChild(mark);
-}
-function renderMaskMarks() {
-  clearMaskMarks();
-  for(const stroke of inpaintStrokes)for(const point of stroke.points)drawMaskPoint(point,stroke.size);
-}
-function syncMaskOverlay() {
-  const image=$("advancedSourcePreview"),stage=$("advancedMaskStage"),overlay=$("advancedMaskOverlay");
-  if(!image.naturalWidth || !image.naturalHeight || stage.style.display==="none")return;
-  const box=image.getBoundingClientRect(),parent=stage.getBoundingClientRect();
-  if(!box.width||!box.height)return;
-  const innerWidth=Math.max(1,box.width-2),innerHeight=Math.max(1,box.height-2);
-  const scale=Math.min(innerWidth/image.naturalWidth,innerHeight/image.naturalHeight);
-  const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
-  overlay.style.left=(box.left-parent.left+1+(innerWidth-width)/2)+"px";
-  overlay.style.top=(box.top-parent.top+1+(innerHeight-height)/2)+"px";
-  overlay.style.width=width+"px";
-  overlay.style.height=height+"px";
-  renderMaskMarks();
-}
-function maskPointerPoint(event) {
-  const rect=$("advancedMaskOverlay").getBoundingClientRect();
-  if(!rect.width||!rect.height)return null;
-  return maskEditor.point((event.clientX-rect.left)/rect.width,(event.clientY-rect.top)/rect.height);
-}
-function paintMask(event) {
-  if(!activeStroke)return;
-  const point=maskPointerPoint(event);
-  if(!point)return;
-  const previous=activeStroke.points[activeStroke.points.length-1];
-  const rect=$("advancedMaskOverlay").getBoundingClientRect();
-  const steps=previous?Math.max(1,Math.ceil(Math.hypot((point.x-previous.x)*rect.width,(point.y-previous.y)*rect.height)/Math.max(2,Math.min(rect.width,rect.height)*activeStroke.size/400))):1;
-  for(let i=1;i<=steps;i++) {
-    const next=previous?{x:previous.x+(point.x-previous.x)*i/steps,y:previous.y+(point.y-previous.y)*i/steps}:point;
-    activeStroke.points.push(next);
-    drawMaskPoint(next,activeStroke.size);
-  }
-  $("inpaintMaskName").textContent="已绘制 "+inpaintStrokes.length+" 笔";
-}
-function chooseLora(name) {
-  selectedLora=name;
-  if (advancedApp) {
-    loraSelections[advancedApp.id]=name;
-    try { window.localStorage.setItem("lora-selected-"+advancedApp.id,name); } catch (_) {}
-  }
-  $("loraAdd").style.display="none";
-  renderLoraNames();
-}
-function renderLoraNames() {
-  const host=$("inpaintLoraList");
-  while(host.firstChild)host.removeChild(host.firstChild);
-  for(const name of [...loraNames,"＋ 添加模型…"]) {
-    const item=document.createElement("sp-menu-item");
-    item.textContent=name;
-    if(name===selectedLora)item.setAttribute("selected","");
-    host.appendChild(item);
-  }
-  $("loraSelect").selectedIndex=Math.max(0,loraNames.indexOf(selectedLora));
-  $("loraSelect").title=selectedLora;
-  $("inpaintRemoveLora").style.display=selectedLora===lora.DEFAULT || selectedLora===(runninghub.APPS.img2img||{}).defaultLora ? "none":"block";
-}
-function saveLoraName() {
-  const name=lora.name($("inpaintLoraName").value);
-  if(!loraNames.includes(name)&&loraNames.length>=31)throw new Error("最多保存 30 个自定义模型，请先删除不再使用的名称。");
-  loraNames=lora.save(window.localStorage,[...loraNames,name]);
-  chooseLora(name);
-  status("LoRA 名称已保存。");
-}
-function removeLoraName() {
-  const name=selectedLora;
-  if(name===lora.DEFAULT || name===(runninghub.APPS.img2img||{}).defaultLora)throw new Error("默认 LoRA 不可删除。");
-  loraNames=lora.save(window.localStorage,loraNames.filter(item=>item!==name));
-  for(const id of Object.keys(loraSelections))if(loraSelections[id]===name)delete loraSelections[id];
-  chooseLora(advancedApp.defaultLora || lora.DEFAULT);
-  status("已删除该 LoRA 名称。");
-}
 async function startRunninghub() {
   if (!advancedApp) throw new Error("请先选择高级应用。");
   if (!advancedSource) {
     if (ps.app.documents.length && ps.app.activeDocument.selection.bounds) await advancedSelection();
     else throw new Error("请先使用选区、上传或粘贴图片。");
   }
-  if(advancedSource.snapshot && selectionIsNewer(advancedSource.snapshot)) {
-    const hadPaint=advancedApp.id==="inpaint" && inpaintStrokes.length>0;
+  if (advancedSource.snapshot && selectionIsNewer(advancedSource.snapshot)) {
+    if(advancedApp.id==="inpaint" && advancedSource.mask)
+      throw Error("选区已变化，未提交。原蒙版已保留，请还原选区或重新取图绘制。");
     await advancedSelection();
-    if(hadPaint)throw new Error("当前选区已更新，请在新预览上重新绘制蒙版后提交。");
   }
   if ($("loraAdd").style.display==="block") throw new Error("请先保存新模型名称，或取消添加。");
   if (runninghubTask) throw new Error("已有任务待完成，可继续查询原任务。");
   if(advancedApp.id==="inpaint") {
-    if(!inpaintStrokes.length)throw new Error("请先在图片上涂抹需要重绘的区域。");
+    if(!advancedSource.mask)throw new Error("请点击「绘制蒙版」，标出重绘区域并保存。");
     if(!String($("inpaintPrompt").value||"").trim())throw new Error("请填写局部重绘提示词。");
     const denoise=Number($("inpaintDenoise").value);
     if(!Number.isFinite(denoise)||denoise<.05||denoise>1)throw new Error("降噪强度应在 0.05 至 1 之间。");
-    if($("inpaintUseLora").checked)lora.name(selectedLora);
+    if($("inpaintUseLora").checked)lora.name(loraPicker.selected);
   }
-  if (advancedApp.loraNode && advancedApp.id!=="inpaint") lora.name(selectedLora);
-  if (advancedApp.id==="img2img") {
+  if(advancedApp.loraNode && advancedApp.id!=="inpaint")lora.name(loraPicker.selected);
+  if(advancedApp.id==="img2img") {
     const denoise=Number($("img2imgDenoise").value);
     if(!Number.isFinite(denoise)||denoise<.05||denoise>1)throw new Error("降噪强度应在 0.05 至 1 之间。");
   }
-  const apiKey = runninghub.key($("rhKey").value);
-  const snapshot = advancedSource.snapshot ? validSnapshot(advancedSource,Number($("advancedBlendPercent").value)) : null;
-  if(snapshot&&advancedApp.id==="inpaint") snapshot.paintStrokes=inpaintStrokes.map(stroke=>({size:stroke.size,points:stroke.points.map(point=>({...point}))}));
-  const bytes = new Uint8Array(await advancedSource.file.read({format:storage.formats.binary}));
-  const startedAt = Date.now();
-  status("正在上传图片到 RunningHub…");
-  const fileName = await runninghub.upload(apiKey, bytes, advancedSource.type);
-  let inpaintOptions={loraName:selectedLora,amount:Number.isInteger($("batchAmount").selectedIndex) ? $("batchAmount").selectedIndex+1 : 1,denoise:Number($("img2imgDenoise").value)};
-  if(advancedApp.id==="inpaint") {
-    status("正在生成并上传局部重绘蒙版…");
-    const maskBytes=maskEditor.encode(bytes,inpaintStrokes);
-    if(maskBytes.length>30*1024*1024)throw new Error("蒙版超过 30MB，请缩小输入图像。");
-    inpaintOptions={maskFileName:await runninghub.upload(apiKey,maskBytes,"png"),prompt:String($("inpaintPrompt").value||"").trim(),denoise:Number($("inpaintDenoise").value),loraName:selectedLora,useLora:!!$("inpaintUseLora").checked};
+  const apiKey=runninghub.key($("rhKey").value);
+  const snapshot=advancedSource.snapshot ? validSnapshot(advancedSource,advancedPercent()) : null;
+  const mask=advancedApp.id==="inpaint"?advancedSource.mask:null;
+  if(snapshot && mask)snapshot.paintStrokes=mask.strokes;
+  const bytes=new Uint8Array(await advancedSource.file.read({format:storage.formats.binary}));
+  // Read both files before uploading anything. The dialog never sends any data.
+  let maskBytes;
+  if(mask){
+    maskBytes=new Uint8Array(await mask.file.read({format:storage.formats.binary}));
+    const size=maskEditor.dimensions(maskBytes);
+    if(core.imageType(maskBytes)!=="png" || size.width!==mask.width || size.height!==mask.height)
+      throw Error("蒙版文件与画面尺寸不符，请重新保存。");
   }
-  status("正在提交" + advancedApp.action + "任务…");
-  const taskId = await runninghub.submit(apiKey, advancedApp.id, fileName, inpaintOptions);
-  runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt,prompt:inpaintOptions.prompt||"",completed:new Set(),entries:[]};
+  protectDocument(snapshot);
+  phase("上传图片");
+  const fileName=await runninghub.upload(apiKey,bytes,advancedSource.type);
+  let options={loraName:loraPicker.selected,
+    amount:Number.isInteger($("batchAmount").selectedIndex)?$("batchAmount").selectedIndex+1:1,
+    denoise:Number($("img2imgDenoise").value)};
+  if(mask){
+    phase("上传蒙版");
+    options={maskFileName:await runninghub.upload(apiKey,maskBytes,"png"),
+      prompt:String($("inpaintPrompt").value||"").trim(),denoise:Number($("inpaintDenoise").value),
+      loraName:loraPicker.selected,useLora:!!$("inpaintUseLora").checked};
+  }
+  phase("提交任务");
+  const startedAt=Date.now();
+  const taskId=await runninghub.submit(apiKey,advancedApp.id,fileName,options);
+  runninghubTask={taskId,appId:advancedApp.id,label:advancedApp.name,snapshot,startedAt,
+    prompt:options.prompt||"",completed:new Set(),entries:[]};
   await resumeRunninghub();
 }
 async function recoverRunninghub() {
@@ -784,23 +998,36 @@ async function recoverRunninghub() {
   runninghub.key($("rhKey").value);
   // A historical result has no reliable Photoshop selection or document snapshot.
   runninghubTask = {taskId,appId:advancedApp.id,label:advancedApp.name + " · 取回",snapshot:null,
-    startedAt:Date.now(),prompt:"",completed:new Set(),entries:[]};
+    startedAt:Date.now(),recovered:true,prompt:"",completed:new Set(),entries:[]};
   await resumeRunninghub();
 }
 async function resumeRunninghub() {
   if (!runninghubTask) return;
   const apiKey = runninghub.key($("rhKey").value), task = runninghubTask;
   const started = Date.now();
+  protectDocument(task.snapshot);
   const control = polling.create("runninghub");
   pollControl = control;
   setBusy(true);
   try {
     for (let attempt=0; attempt<120 && Date.now()-started<600000 && !control.cancelled; attempt++) {
-      status(task.label + "处理中 · " + Math.floor((Date.now()-task.startedAt)/1000) + " 秒");
+      phase(task.recovered?"查询任务":"处理中");
       let next;
+      // Capture once when the model finishes. A recovered task ID has no
+      // reliable start time; do not present its download time as generation.
+      function downloading(index,total){
+        if(!task.recovered && task.elapsedMs==null)task.elapsedMs=Date.now()-task.startedAt;
+        task.total=total;
+        taskReceipt("advancedReceipt",task);
+        phase(total>1?"下载 "+(index+1)+" / "+total:"下载原图");
+      }
       const receive = async (image,index,total) => {
+        if(control.cancelled)throw Error("已暂停查询。");
+        if(task.total==null)downloading(index,total);
+        phase(total>1?"保存 "+(index+1)+" / "+total:"保存原图");
         const snapshot=task.snapshot ? {...task.snapshot} : null;
-        const entry=await showResult(image,task.label+(total>1?" · "+(index+1)+" / "+total:""),snapshot,Date.now()-task.startedAt,task.prompt||"",task.appId);
+        const entry=await showResult(image,task.label+(total>1?" · "+(index+1)+" / "+total:""),snapshot,
+          task.elapsedMs,task.prompt||"",task.appId,index);
         entry.batchTaskID=task.taskId;
         task.entries[index]=entry;
         // New batches stay above old ones, with their first output first.
@@ -808,10 +1035,11 @@ async function resumeRunninghub() {
           const previous=task.entries.slice(0,index).reverse().find(item=>history.includes(item));
           if(previous)$("history").insertBefore(entry.card,previous.card.nextSibling);
         }
-        if(entry.retry)entry.retry.textContent="贴回原位";
+        task.completed.add(index);
+        taskReceipt("advancedReceipt",task);
       };
-      try { next = await runninghub.query(apiKey,task.taskId,task.appId,control.controller.signal,receive,task.completed); }
-      catch (error) { if(control.cancelled)return; if (error.terminal) runninghubTask=null; throw error; }
+      try { next = await runninghub.query(apiKey,task.taskId,task.appId,control.controller.signal,receive,task.completed,downloading); }
+      catch (error) { if(control.cancelled)return; if (error.terminal) runninghubTask=null; throw queryFailure(error); }
       if (control.cancelled) return;
       if (next) {
         // Compatibility with single-image providers/test adapters.
@@ -820,7 +1048,7 @@ async function resumeRunninghub() {
         const entry=task.entries[0];
         if (entry && entry.snapshot) {
           await pastePending(entry);
-        } else status(task.label + "完成，可置入当前文档。");
+        } else status("");
         return;
       }
       await polling.delay(control,5000);
@@ -837,6 +1065,8 @@ function promptMode() {
   return mode==="upscale" ? null : mode;
 }
 async function initializePanel() {
+  // The host mounts the HTML before the first show, not necessarily at require time.
+  cleanup=mountResults();
   setBusy(true);
   try {
     try { await cleanupStaleResults(); } catch (_) {}
@@ -853,14 +1083,17 @@ async function initializePanel() {
       const bytes = await storage.secureStorage.getItem(RHKEY);
       $("rhKey").value = Array.from(bytes).map(n => String.fromCharCode(n)).join("");
     } catch (_) {}
-    $("scrollArea").addEventListener("scroll",()=>{if(library)library.layoutChanged();schedulePreviews();});
-    window.addEventListener && window.addEventListener("resize",()=>{if(library)library.layoutChanged();schedulePreviews();syncMaskOverlay();});
-    $("advancedSourcePreview").addEventListener("load",syncMaskOverlay);
-    if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncMaskOverlay).observe($("advancedMaskStage"));
+    const layoutChanged=()=>{cleanup.disarm();library?.layoutChanged();schedulePreviews();};
+    $("scrollArea").addEventListener("scroll",layoutChanged);
+    window.addEventListener?.("resize",layoutChanged);
+    window.addEventListener?.("blur",cleanup.disarm);
+    ratioPicker=generation.mount({get:$,ui:panelUi,select(value){
+      if(mode!=="generate"||busy)return;
+      generateRatio=generation.ratio(value);
+      ratioPicker.render(generateRatio);
+    }});
     renderAdvancedApps();
-    loraNames=lora.load(window.localStorage);
-    $("inpaintLoraName").value=lora.DEFAULT;
-    renderLoraNames();
+    loraPicker=require("./lora-picker.js").mount({document,prefs:window.localStorage,ui:panelUi,apps:runninghub.APPS,status});
     drawAdvancedCrown();
     toggleAccount(!$("apiKey").value);
     $("toggleAccount").addEventListener("click", () => toggleAccount(!accountOpen));
@@ -873,49 +1106,29 @@ async function initializePanel() {
     $("advancedSelection").addEventListener("click", () => guarded(advancedSelection));
     $("advancedUpload").addEventListener("click", () => guarded(advancedUpload));
     $("advancedPaste").addEventListener("click", () => guarded(advancedPaste));
-    $("inpaintSaveLora").addEventListener("click",()=>guarded(saveLoraName));
-    $("inpaintRemoveLora").addEventListener("click",()=>guarded(removeLoraName));
-    $("loraToggleLabel").addEventListener("click",()=>{if(!busy)$("inpaintUseLora").checked=!$("inpaintUseLora").checked;});
-    $("loraSelect").addEventListener("change",()=>{
-      if(busy)return;
-      const index=$("loraSelect").selectedIndex;
-      if(index===loraNames.length) {
-        $("loraAdd").style.display="block";$("inpaintLoraName").value="";
-      } else if(loraNames[index])chooseLora(loraNames[index]);
-    });
-    $("loraCancel").addEventListener("click",()=>{if(!busy)chooseLora(selectedLora);});
-    $("inpaintUndo").addEventListener("click",()=>{if(busy||!inpaintStrokes.length)return;inpaintStrokes.pop();renderMaskMarks();$("inpaintMaskName").textContent=inpaintStrokes.length?"已绘制 "+inpaintStrokes.length+" 笔":"尚未绘制蒙版";});
-    $("inpaintClear").addEventListener("click",()=>{if(busy)return;inpaintStrokes=[];renderMaskMarks();$("inpaintMaskName").textContent="尚未绘制蒙版";});
-    $("advancedMaskOverlay").addEventListener("pointerdown",event=>{
-      if(busy||!advancedSource||!advancedApp||advancedApp.id!=="inpaint")return;
-      activeStroke={size:Number($("inpaintBrush").value),points:[]};
-      inpaintStrokes.push(activeStroke);
-      if(event.target.setPointerCapture)event.target.setPointerCapture(event.pointerId);
-      paintMask(event);
-    });
-    $("advancedMaskOverlay").addEventListener("pointermove",event=>paintMask(event));
-    $("advancedMaskOverlay").addEventListener("pointerup",()=>{activeStroke=null;});
-    $("advancedMaskOverlay").addEventListener("pointercancel",()=>{activeStroke=null;});
-    $("advancedRun").addEventListener("click", () => guarded(startRunninghub));
+    $("inpaintEdit").addEventListener("click",()=>guarded(openInpaintMask));
+    panelUi.activate($("advancedRun"),()=>guarded(startRunninghub,$("advancedRun")));
     $("recoverToggle").addEventListener("click", () => {
       const open = $("recoverBox").style.display === "none";
       $("recoverBox").style.display = open ? "block" : "none";
       $("recoverToggle").textContent = open ? "收起任务查询" : "按任务 ID 取回结果";
       if (open) $("recoverId").focus();
     });
-    $("recoverRun").addEventListener("click", () => guarded(recoverRunninghub));
-    $("advancedResume").addEventListener("click", () => guarded(resumeRunninghub));
-    $("advancedDiscard").addEventListener("click", () => { if (pausePoll("runninghub")) return; if (busy) return; runninghubTask=null;setBusy(false);status("已放弃任务记录；服务端任务仍可能执行和计费。"); });
+    $("recoverRun").addEventListener("click", () => guarded(recoverRunninghub,$("advancedRun")));
+    $("advancedResume").addEventListener("click", () => guarded(resumeRunninghub,$("advancedRun")));
+    $("advancedDiscard").addEventListener("click",()=>discardQuery("runninghub"));
     $("modeEdit").addEventListener("click", () => setMode("edit"));
     $("modeUpscale").addEventListener("click", () => setMode("upscale"));
     for (const size of ["4k","8k"]) $("res"+size).addEventListener("click",()=>{
       if (busy) return; resolution=size;
       for (const r of ["4k","8k"]) $("res"+r).className=r===size?"active":"";
     });
-    $("discardUpscale").addEventListener("click",()=>{
-      if (pausePoll("upscale")) return; if (busy) return; upscaleTask=null;setBusy(false);status("已放弃任务记录；服务端任务仍可能执行并计费。重新超清会创建新任务。");
+    $("discardUpscale").addEventListener("click",()=>discardQuery("upscale"));
+    $("resumeUpscale").addEventListener("click",()=>{
+      if(!upscaleTask || busy)return;
+      setMode("upscale");
+      return guarded(resumeUpscale,$("run"));
     });
-    $("resumeUpscale").addEventListener("click",()=>guarded(resumeUpscale));
     $("modeGenerate").addEventListener("click", () => setMode("generate"));
     $("saveKey").addEventListener("click", () => guarded(async () => {
       const credentials = [[KEY,$("apiKey").value.trim()],[CVKEY,$("cvKey").value.trim()],[RHKEY,$("rhKey").value.trim()]];
@@ -965,7 +1178,7 @@ async function initializePanel() {
     });
     $("addReference").addEventListener("click", () => guarded(pickReferences));
     $("clearReference").addEventListener("click", () => { if (!busy) { const removed=references; references = []; removed.forEach(ref=>ref.file.delete().catch(()=>{})); referenceState(); setBusy(false); } });
-    $("run").addEventListener("click", () => guarded(runWithSelection));
+    panelUi.activate($("run"),()=>guarded(runWithSelection,$("run")));
     library = await promptPanel.mount({document,fs,status,isBusy:()=>busy,getMode:promptMode,
       prefs:window.localStorage,delay:setTimeout,repeat:setInterval,cancelRepeat:clearInterval});
   } finally { setBusy(false); setMode("edit"); }
@@ -981,6 +1194,21 @@ function mountPanel(rootNode) {
 }
 entrypoints.setup({ panels: { arkCanvas: {
   create: mountPanel,
-  show: async rootNode => { mountPanel(rootNode); await init(); refreshPreviews(); },
-  hide: () => { if(library)library.dismiss();for(const entry of history){entry.previewWanted=false;entry.preview.src="";} }
+  show: async rootNode => {
+    mountPanel(rootNode);
+    panelVisible=true;
+    await init();
+    drawRun();
+    refreshPreviews();
+  },
+  hide: () => {
+    panelVisible=false;
+    stopRunDisplay();
+    if(previewRefreshTimer!=null)clearTimeout(previewRefreshTimer);
+    previewRefreshTimer=null;
+    cleanup?.reset();
+    if(!activeRun)closeResultTools();
+    library?.dismiss();
+    for(const entry of history)releasePreview(entry);
+  }
 } } });

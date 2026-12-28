@@ -152,7 +152,7 @@ function resultURL(value) {
     throw new Error("RunningHub 已生成图片，但插件未允许此下载域名：" + host + "。请先在任务记录下载，不要重复生成。");
   return value;
 }
-async function query(apiKey, taskId, appId, signal, onImage, completed = new Set()) {
+async function query(apiKey, taskId, appId, signal, onImage, completed = new Set(), onDownload) {
   const selected = app(appId);
   const response = await request(API + "/query", {method:"POST",headers:{Authorization:"Bearer " + key(apiKey),"Content-Type":"application/json"},body:JSON.stringify({taskId})},signal);
   const result = await json(response, "查询任务");
@@ -165,6 +165,8 @@ async function query(apiKey, taskId, appId, signal, onImage, completed = new Set
   if (onImage) {
     for (let index=0; index<items.length; index++) {
       if (completed.has(index)) continue;
+      if (signal && signal.aborted) throw new Error("已暂停查询。");
+      if (onDownload) onDownload(index,items.length);
       const image = await download(items[index],signal);
       await onImage(image,index,items.length);
       completed.add(index);

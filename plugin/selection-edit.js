@@ -3,7 +3,15 @@ const ps = require("photoshop");
 const { storage } = require("uxp");
 const logic = require("./edit-core.js");
 const maskEditor = require("./mask-editor.js");
-async function captureComposite(doc, area) {
+function sameCrop(pixels,area,doc) {
+  const b=pixels.sourceBounds;
+  if(!b)return true;
+  // Cached bounds use pyramid pixels, not full-resolution document pixels.
+  const unit=2**(pixels.level||0),right=b.right??(b.left+b.width),bottom=b.bottom??(b.top+b.height);
+  return b.left*unit===area.bounds.left && b.top*unit===area.bounds.top &&
+    Math.min(doc.width,right*unit)===area.bounds.right && Math.min(doc.height,bottom*unit)===area.bounds.bottom;
+}
+async function captureComposite(doc, area, trackEdges) {
   if (!ps.imaging || !ps.imaging.getPixels || !ps.imaging.encodeImageData) return null;
   const scale = Math.min(1, 3000 / Math.max(area.width, area.height));
   const width = Math.max(1, Math.round(area.width * scale));
@@ -17,10 +25,18 @@ async function captureComposite(doc, area) {
     // getPixels can trim transparent margins. The source frame must stay exact
     // or the generated result would be placed against a different crop.
     if (!pixels || !pixels.imageData || pixels.imageData.width !== width || pixels.imageData.height !== height) return null;
+    if (trackEdges && !sameCrop(pixels,area,doc)) return null;
     const encoded = await ps.imaging.encodeImageData({imageData:pixels.imageData,base64:true});
     if (typeof encoded !== "string" || !encoded.length) return null;
     if (encoded.length * 3 / 4 > 30 * 1024 * 1024) return null;
-    return "data:image/jpeg;base64," + encoded;
+    const result={image:"data:image/jpeg;base64," + encoded};
+    if(trackEdges && pixels.imageData.getData && Math.min(width,height)>=180) {
+      try {
+        const data=await pixels.imageData.getData({chunky:true});
+        result.edgeSamples=require("./edit-alignment.js").prepare({width,height,data,components:pixels.imageData.components});
+      } catch (_) { /* Alignment is optional. Preserve the valid encoded capture. */ }
+    }
+    return result;
   } catch (_) { return null; }
   finally { if (pixels && pixels.imageData) { try { pixels.imageData.dispose(); } catch (_) {} } }
 }
@@ -32,11 +48,11 @@ function selectionContext(percent) {
   return {doc, area:logic.geometry(doc.selection.bounds, doc.width, doc.height, percent),
     documentWidth:doc.width, documentHeight:doc.height, historyID:doc.activeHistoryState.id};
 }
-async function captureFull(percent, modalContext) {
+async function captureFull(percent, modalContext, trackEdges) {
   // Reading composite pixels needs no modal scope. Keeping it outside avoids
   // the workspace flash caused by entering Photoshop's modal UI state.
   const initial = selectionContext(percent);
-  const image = await captureComposite(initial.doc, initial.area);
+  const image = await captureComposite(initial.doc, initial.area, trackEdges);
   if (image) {
     const current = selectionContext(percent);
     if (current.doc.id !== initial.doc.id || current.historyID !== initial.historyID ||
@@ -44,18 +60,22 @@ async function captureFull(percent, modalContext) {
         Object.keys(initial.area.bounds).some(key => current.area.bounds[key] !== initial.area.bounds[key]))
       throw new Error("读取选区期间原文档或选区发生变化，请重新使用选区参考。");
     return { ...initial.area, documentID: initial.doc.id, documentWidth: initial.documentWidth,
-      documentHeight: initial.documentHeight, historyID: initial.historyID, image, captureMode:"direct" };
+      documentHeight: initial.documentHeight, historyID: initial.historyID, ...image, captureMode:"direct" };
   }
   let snapshot;
   const fallback = async context => {
     const {doc,area} = selectionContext(percent);
     // Some Photoshop builds reject read-only Imaging calls outside a modal
     // scope. Retry there before opening any temporary document.
-    const modalImage = await captureComposite(doc,area);
+    if (doc.id!==initial.doc.id || doc.activeHistoryState.id!==initial.historyID ||
+        doc.width!==initial.documentWidth || doc.height!==initial.documentHeight ||
+        Object.keys(initial.area.bounds).some(key=>area.bounds[key]!==initial.area.bounds[key]))
+      throw new Error("读取选区期间原文档或选区发生变化，请重新使用选区参考。");
+    const modalImage = await captureComposite(doc,area,trackEdges);
     if (modalImage) {
       snapshot = { ...area, documentID:doc.id, documentWidth:doc.width,
         documentHeight:doc.height, historyID:doc.activeHistoryState.id,
-        image:modalImage, captureMode:"modal" };
+        ...modalImage, captureMode:"modal" };
       return;
     }
     let copy, file;
@@ -107,7 +127,7 @@ function layerScope(layers, anchorID) {
 function allLayers(layers) {
   return Array.from(layers||[]).flatMap(layer=>[layer,...allLayers(layer.layers)]);
 }
-async function capture(percent) {
+async function capture(percent, trackEdges=false) {
   const doc=selectionContext(percent).doc;
   const active=Array.from(doc.activeLayers||[]);
   if(active.length>1)throw new Error("请只选择一个图层作为参考和贴回位置。");
@@ -115,7 +135,7 @@ async function capture(percent) {
   const scope=anchor && layerScope(doc.layers,anchor.id);
   const hidden=scope ? scope.above.filter(layer=>layer.visible) : [];
   let snapshot;
-  if(!hidden.length) snapshot=await captureFull(percent);
+  if(!hidden.length) snapshot=await captureFull(percent,null,trackEdges);
   else await ps.core.executeAsModal(async context=>{
     // No duplicate document or tab switching. Roll back visibility even when
     // capture fails; the original history and visibility are left untouched.
@@ -123,7 +143,7 @@ async function capture(percent) {
     try {
       const replies=await ps.action.batchPlay(hidden.map(layer=>({_obj:"hide",null:[{_ref:"layer",_id:layer.id}],_options:{dialogOptions:"dontDisplay"}})),{immediateRedraw:false});
       if(replies.some(reply=>reply._obj==="error"))throw new Error("无法排除上方图层，请重新选择图层。");
-      snapshot=await captureFull(percent,context);
+      snapshot=await captureFull(percent,context,trackEdges);
     } finally {
       await context.hostControl.resumeHistory(suspension,false);
     }
@@ -146,6 +166,29 @@ async function placedFrame(doc, layer) {
     return logic.smartFrame(reply[0] && reply[0].smartObjectMore && reply[0].smartObjectMore.transform);
   } catch (_) { return null; }
 }
+async function embed(doc,file,anchor,plan,originalIDs) {
+  if(anchor) {
+    const selected=await ps.action.batchPlay([{_obj:"select",_target:[{_ref:"layer",_id:anchor.id}],makeVisible:false,_options:{dialogOptions:"dontDisplay"}}],{});
+    if(selected[0] && selected[0]._obj==="error")throw new Error("无法选择原参考图层。");
+  }
+  const command={
+    _obj:"placeEvent",null:{_path:storage.localFileSystem.createSessionToken(file),_kind:"local"},
+    linked:false,freeTransformCenterState:{_enum:"quadCenterState",_value:"QCSAverage"},
+    _options:{dialogOptions:"dontDisplay"}
+  };
+  if(plan){
+    command.width={_unit:"percentUnit",_value:plan.scaleX};
+    command.height={_unit:"percentUnit",_value:plan.scaleY};
+    command.offset={_obj:"offset",horizontal:{_unit:"pixelsUnit",_value:plan.dx},vertical:{_unit:"pixelsUnit",_value:plan.dy}};
+  }
+  const [reply]=await ps.action.batchPlay([command],{});
+  if(reply && reply._obj==="error")throw new Error("无法置入智能对象。");
+  const layer=doc.activeLayers[0];
+  if(!layer || layer.kind!==ps.constants.LayerKind.SMARTOBJECT ||
+     (originalIDs && (!Number.isInteger(layer.id)||originalIDs.has(layer.id))))throw new Error("未创建新的智能对象，已撤销。");
+  if(anchor && anchor.id!==layer.id)await layer.move(anchor,ps.constants.ElementPlacement.PLACEBEFORE);
+  return {layer,placed:await placedFrame(doc,layer)};
+}
 async function paste(file, snapshot) {
   let stage = "进入 Photoshop 贴回操作";
   let selectionWarning = false;
@@ -154,12 +197,15 @@ async function paste(file, snapshot) {
   await ps.core.executeAsModal(async context => {
     stage = "核对原文档";
     const doc = Array.from(ps.app.documents).find(item => item.id === snapshot.documentID);
-    if (doc && snapshot.pasteToken && allLayers(doc.layers).some(layer => String(layer.name || "").includes(snapshot.pasteToken))) {
+    const plan=logic.editPlacePlan(snapshot);
+    const existing=doc && (plan || snapshot.pasteToken) ? allLayers(doc.layers) : [];
+    if (doc && snapshot.pasteToken && existing.some(layer => String(layer.name || "").includes(snapshot.pasteToken))) {
       stage = "确认已有贴回图层";
       alreadyPlaced = true;
       return;
     }
     logic.verifyTarget(doc, snapshot);
+    const originalIDs=plan ? new Set(existing.map(layer=>layer.id)) : null;
     const anchor = snapshot.anchorLayerID ? (layerScope(doc.layers,snapshot.anchorLayerID)||{}).anchor : null;
     if(snapshot.anchorLayerID && !anchor)throw new Error("原参考图层已删除，结果可手动置入。");
     let savedSelection, rectangularSelection, suspension, maskData;
@@ -177,33 +223,34 @@ async function paste(file, snapshot) {
       suspension = await context.hostControl.suspendHistory({ documentID: doc.id, name: "PS编辑助手 · 选区编辑与边缘蒙版" });
       await doc.selection.deselect();
       stage = "置入智能对象";
-      if(anchor) {
-        const selected=await ps.action.batchPlay([{_obj:"select",_target:[{_ref:"layer",_id:anchor.id}],makeVisible:false,_options:{dialogOptions:"dontDisplay"}}],{});
-        if(selected[0] && selected[0]._obj==="error")throw new Error("无法选择原参考图层。");
+      let {layer,placed}=await embed(doc,file,anchor,plan,originalIDs);
+      if(plan && placed) {
+        const revised=logic.refinePlacePlan(plan,placed);
+        if(revised) {
+          // Only this operation's newly embedded, unmasked layer is discarded.
+          // Both placements are inside the same rollback-protected history step.
+          await layer.delete();
+          ({layer,placed}=await embed(doc,file,anchor,revised,originalIDs));
+        }
       }
-      const replies = await ps.action.batchPlay([{
-        _obj: "placeEvent", null: { _path: storage.localFileSystem.createSessionToken(file), _kind: "local" },
-        linked: false, freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
-        _options: { dialogOptions: "dontDisplay" }
-      }], {});
-      if (replies[0] && replies[0]._obj === "error") throw new Error("无法置入智能对象。");
-      const layer = doc.activeLayers[0];
-      if (!layer || layer.kind !== ps.constants.LayerKind.SMARTOBJECT) throw new Error("置入结果不是智能对象，已撤销。");
       stage = "定位智能对象";
       layer.name = "PS编辑助手 · 智能对象 · 过渡 " + snapshot.percent + "%";
-      if (anchor && anchor.id !== layer.id) await layer.move(anchor, ps.constants.ElementPlacement.PLACEBEFORE);
       const b = layer.boundsNoEffects;
       if (!(b.right > b.left && b.bottom > b.top)) throw new Error("智能对象边界无效。");
-      const placed = await placedFrame(doc,layer);
-      if (placed) {
+      const aligned=plan && placed && !logic.refinePlacePlan(plan,placed);
+      if (placed && !aligned) {
         // The transform corners describe the entire embedded canvas, including
         // transparent margins; layer.boundsNoEffects describes visible pixels.
-        const target = logic.framePlacement(placed,snapshot);
-        await layer.scale(target.scale,target.scale,ps.constants.AnchorPosition.TOPLEFT);
+        const target = logic.framePlacement(placed,plan?{...snapshot,correction:null}:snapshot);
+        await layer.scale(target.scaleX,target.scaleY,ps.constants.AnchorPosition.TOPLEFT);
         const scaled = await placedFrame(doc,layer);
         if (!scaled) throw new Error("缩放后无法读取智能对象画布边界。");
-        await layer.translate(target.left-scaled.left,target.top-scaled.top);
-      } else {
+        // Re-read the actual canvas after scaling; an origin-only translation
+        // would put the entire rounding error on the right/bottom edge.
+        const x=snapshot.editFit?(target.width-scaled.width)/2:0;
+        const y=snapshot.editFit?(target.height-scaled.height)/2:0;
+        await layer.translate(target.left-scaled.left+x,target.top-scaled.top+y);
+      } else if(!placed) {
         // Older hosts may omit smartObjectMore. Keep the existing geometry path
         // so pasteback remains usable, even though it briefly opens the image.
         stage = "读取兼容尺寸";
@@ -216,10 +263,12 @@ async function paste(file, snapshot) {
           sourceCanvas = {width:source.width,height:source.height,content:sourceLayer.boundsNoEffects};
         } finally { source.closeWithoutSaving(); ps.app.activeDocument=doc; }
         stage = "定位智能对象";
-        const target = logic.placement(sourceCanvas,sourceCanvas.content,b,snapshot);
+        const target = logic.placement(sourceCanvas,sourceCanvas.content,b,{...snapshot,correction:null});
         await layer.scale(target.scaleX,target.scaleY,ps.constants.AnchorPosition.TOPLEFT);
         const scaled = layer.boundsNoEffects;
-        await layer.translate(target.left-scaled.left,target.top-scaled.top);
+        const x=snapshot.editFit?(target.width-(scaled.right-scaled.left))/2:0;
+        const y=snapshot.editFit?(target.height-(scaled.bottom-scaled.top))/2:0;
+        await layer.translate(target.left-scaled.left+x,target.top-scaled.top+y);
       }
       if (!snapshot.paintStrokes && snapshot.width*snapshot.height <= 16000000) {
         stage = "创建选区蒙版";
@@ -233,11 +282,15 @@ async function paste(file, snapshot) {
         stage = "创建画笔蒙版";
         const maskReply = await ps.action.batchPlay([{_obj:"make",new:{_class:"channel"},at:{_ref:"channel",_enum:"channel",_value:"mask"},using:{_enum:"userMaskEnabled",_value:"hideAll"},_options:{dialogOptions:"dontDisplay"}}],{});
         if (maskReply[0] && maskReply[0]._obj === "error") throw new Error("Photoshop 无法创建选区蒙版。");
+        // Prepare the union and feather once. Each tile samples the same field,
+        // including across tile boundaries and through erased portions.
+        const paintRows = snapshot.paintStrokes
+          ? maskEditor.prepareAlpha(snapshot.width,snapshot.height,snapshot.paintStrokes,snapshot.percent) : null;
         const rowCount = Math.max(1,Math.floor(2000000/snapshot.width));
         for (let y=0; y<snapshot.height; y+=rowCount) {
           const rows = Math.min(rowCount,snapshot.height-y);
           stage = "计算蒙版第 " + (y+1) + "–" + (y+rows) + " 行";
-          const pixels=snapshot.paintStrokes?maskEditor.alphaRows(snapshot.width,snapshot.height,snapshot.paintStrokes,snapshot.percent,y,rows):logic.maskRows(snapshot.width,snapshot.height,snapshot.percent,y,rows);
+          const pixels=paintRows ? paintRows(y,rows) : logic.maskRows(snapshot.width,snapshot.height,snapshot.percent,y,rows);
           stage = "创建蒙版第 " + (y+1) + "–" + (y+rows) + " 行图像数据";
           maskData = await ps.imaging.createImageDataFromBuffer(pixels,{width:snapshot.width,height:rows,components:1,colorSpace:"Grayscale",colorProfile:"Gray Gamma 2.2"});
           stage = "写入蒙版第 " + (y+1) + "–" + (y+rows) + " 行";

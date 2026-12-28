@@ -1,71 +1,180 @@
 "use strict";
+const pako = require("./vendor/pako.js");
+
 function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
 function point(x, y) { return {x:clamp(Number(x),0,1),y:clamp(Number(y),0,1)}; }
-function paint(width, height, strokes, components) {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width * height > 9000000) throw new Error("蒙版尺寸超出范围。");
-  const pixels = new Uint8Array(width * height * components);
-  pixels.fill(255);
-  const short = Math.min(width,height);
-  for (const stroke of strokes) {
-    const radius = clamp(Number(stroke.size),1,30) / 200 * short;
-    const points = stroke.points || [];
-    const stamp = (cx,cy) => {
-      const left=Math.max(0,Math.floor(cx-radius)),right=Math.min(width-1,Math.ceil(cx+radius));
-      const top=Math.max(0,Math.floor(cy-radius)),bottom=Math.min(height-1,Math.ceil(cy+radius));
-      const r2=radius*radius;
-      for(let y=top;y<=bottom;y++) for(let x=left;x<=right;x++) {
-        if((x-cx)*(x-cx)+(y-cy)*(y-cy)>r2)continue;
-        const offset=(y*width+x)*components;
-        for(let channel=0;channel<components;channel++)pixels[offset+channel]=0;
-      }
-    };
-    let previous=null;
-    for(const raw of points) {
-      const current=point(raw.x,raw.y);
-      const x=current.x*(width-1),y=current.y*(height-1);
-      if(previous) {
-        const dx=x-previous.x,dy=y-previous.y;
-        const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(1,radius/2)));
-        for(let i=1;i<=steps;i++) stamp(previous.x+dx*i/steps,previous.y+dy*i/steps);
-      } else stamp(x,y);
-      previous={x,y};
+
+function frame(width,height) {
+  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1)
+    throw new Error("输入图片尺寸无效。");
+  const scale=Math.min(1,3000/Math.max(width,height));
+  return {width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))};
+}
+function checkSize(width,height) {
+  if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>9000000)
+    throw new Error("蒙版尺寸超出范围。");
+}
+function checkGray(width,height,pixels) {
+  checkSize(width,height);
+  if(!pixels||pixels.length!==width*height) throw new Error("蒙版像素数量与尺寸不符。");
+}
+
+// A round brush swept along a segment is a capsule. Fill its horizontal
+// spans directly, including both circular caps, without stamping overlapping
+// discs at pointer speed. Preview, saved mask and paste all use this path.
+function stampSegment(pixels,width,height,from,to,size,erase=false) {
+  checkGray(width,height,pixels);
+  if(!from)from=to;
+  if(from.y>to.y)[from,to]=[to,from];
+  const x0=clamp(from.x,0,1)*(width-1),y0=clamp(from.y,0,1)*(height-1);
+  const x1=clamp(to.x,0,1)*(width-1),y1=clamp(to.y,0,1)*(height-1);
+  // At least one pixel must survive even at the corner between four pixels.
+  const radius=Math.max(Math.SQRT1_2,clamp(size,1,30)*Math.min(width,height)/200);
+  const r2=radius*radius,dx=x1-x0,dy=y1-y0;
+  const length=Math.hypot(dx,dy);
+  const shift=dy ? radius*dx/length : 0;
+  const half=dy ? radius*dy/length : 0;
+  const slope=dy ? dx/dy : 0;
+  const start=Math.max(0,Math.ceil(y0-radius)),end=Math.min(height-1,Math.floor(y1+radius));
+  for(let y=start;y<=end;y++) {
+    const a=y-y0,b=y-y1;
+    let left,right;
+    if(!dy) {
+      const extent=Math.sqrt(Math.max(0,r2-a*a));
+      left=Math.min(x0,x1)-extent;
+      right=Math.max(x0,x1)+extent;
+    } else {
+      left=a<shift ? x0-Math.sqrt(Math.max(0,r2-a*a)) :
+        b>shift ? x1-Math.sqrt(Math.max(0,r2-b*b)) : x0-half+(a-shift)*slope;
+      right=a< -shift ? x0+Math.sqrt(Math.max(0,r2-a*a)) :
+        b> -shift ? x1+Math.sqrt(Math.max(0,r2-b*b)) : x0+half+(a+shift)*slope;
     }
+    const offset=y*width;
+    pixels.fill(erase===true?255:0,offset+Math.max(0,Math.ceil(left-1e-7)),
+      offset+Math.min(width,Math.floor(right+1e-7)+1));
+  }
+}
+function gray(width,height,strokes) {
+  checkSize(width,height);
+  const pixels=new Uint8Array(width*height).fill(255);
+  for(const stroke of strokes) {
+    const points=stroke.points||[];
+    if(points.length===1)stampSegment(pixels,width,height,null,points[0],stroke.size,stroke.erase);
+    for(let i=1;i<points.length;i++)
+      stampSegment(pixels,width,height,points[i-1],points[i],stroke.size,stroke.erase);
   }
   return pixels;
 }
-function raster(width,height,strokes) { return paint(width,height,strokes,3); }
-function alphaRows(width,height,strokes,percent,startY,rows) {
-  if(!Number.isInteger(width)||!Number.isInteger(height)||!Number.isInteger(startY)||!Number.isInteger(rows)||width<1||height<1||startY<0||rows<1||startY+rows>height)throw new Error("蒙版范围无效。");
-  const output=new Uint8Array(width*rows);
-  const short=Math.min(width,height);
-  for(const stroke of strokes) {
-    const radius=clamp(Number(stroke.size),1,30)/200*short;
-    const softness=radius*clamp(Number(percent),0,70)/100;
-    const points=stroke.points||[];
-    const stamp=(cx,cy)=>{
-      const left=Math.max(0,Math.floor(cx-radius)),right=Math.min(width-1,Math.ceil(cx+radius));
-      const top=Math.max(startY,Math.floor(cy-radius)),bottom=Math.min(startY+rows-1,Math.ceil(cy+radius));
-      for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++){
-        const distance=Math.hypot(x-cx,y-cy);
-        if(distance>radius)continue;
-        const t=softness?clamp((radius-distance)/softness,0,1):1;
-        const smooth=t*t*(3-2*t);
-        const index=(y-startY)*width+x;
-        output[index]=Math.max(output[index],Math.round(smooth*255));
-      }
-    };
-    let previous=null;
-    for(const raw of points){
-      const current=point(raw.x,raw.y),x=current.x*(width-1),y=current.y*(height-1);
-      if(previous){
-        const dx=x-previous.x,dy=y-previous.y;
-        const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(1,radius/2)));
-        for(let i=1;i<=steps;i++)stamp(previous.x+dx*i/steps,previous.y+dy*i/steps);
-      }else stamp(x,y);
-      previous={x,y};
+function raster(width,height,strokes) {
+  const pixels=gray(width,height,strokes),rgb=new Uint8Array(pixels.length*3);
+  for(let i=0,j=0;i<pixels.length;i++,j+=3)rgb[j]=rgb[j+1]=rgb[j+2]=pixels[i];
+  return rgb;
+}
+
+// Feather the painted union after erasing. The one-pixel border treats the
+// selection boundary as unpainted, so the returned layer never ends abruptly.
+// A 3/4 chamfer transform measures distance to the nearest unpainted pixel.
+// The second sweep spreads the local thickness back toward the boundary;
+// a narrow stroke keeps an opaque core even alongside a much larger brush.
+function feather(pixels,width,height,percent) {
+  const stride=width+2,count=stride*(height+2);
+  const distance=new Uint16Array(count),thickness=new Uint16Array(count);
+  const limit=Math.max(3,Math.round(3*Math.min(width,height)*.15));
+  for(let y=0;y<height;y++) {
+    let i=(y+1)*stride+1;
+    for(let x=0;x<width;x++,i++) {
+      if(!pixels[y*width+x])continue;
+      distance[i]=Math.min(limit,distance[i-1]+3,distance[i-stride]+3,
+        distance[i-stride-1]+4,distance[i-stride+1]+4);
     }
   }
-  return output;
+  for(let y=height-1;y>=0;y--) {
+    let i=(y+1)*stride+width;
+    for(let x=width-1;x>=0;x--,i--) {
+      if(!distance[i])continue;
+      distance[i]=Math.min(distance[i],distance[i+1]+3,distance[i+stride]+3,
+        distance[i+stride-1]+4,distance[i+stride+1]+4);
+      thickness[i]=Math.max(distance[i],thickness[i+1]-1,thickness[i+stride]-1,
+        thickness[i+stride-1]-1,thickness[i+stride+1]-1);
+    }
+  }
+  for(let y=0;y<height;y++) {
+    let i=(y+1)*stride+1;
+    for(let x=0;x<width;x++,i++) {
+      if(!distance[i])continue;
+      thickness[i]=Math.max(thickness[i],thickness[i-1]-1,thickness[i-stride]-1,
+        thickness[i-stride-1]-1,thickness[i-stride+1]-1);
+      // Pixel centres are half a pixel (1.5 units) inside the hard edge.
+      const edge=x===0||x===width-1||y===0||y===height-1;
+      const d=distance[i]-1.5;
+      // The propagated peak loses one unit per step, versus three for
+      // distance. Restore that loss when estimating the local brush radius.
+      const radius=thickness[i]-1.5+(thickness[i]-distance[i])*.5;
+      const ramp=radius*percent/100;
+      const t=edge&&thickness[i]>3 ? 0 : Math.min(1,d/ramp);
+      pixels[y*width+x]=Math.round(255*t*t*(3-2*t));
+    }
+  }
+}
+
+// Restrict resampling to nonempty spans and reuse column weights for all
+// tiles. A small stroke on a large PSD should not rescan every empty pixel.
+function scaledRows(alpha,w,h,width,height,softness) {
+  const start=new Uint32Array(h),end=new Uint32Array(h);
+  for(let y=0;y<h;y++) {
+    let left=0,right=w;
+    while(left<w&&!alpha[y*w+left])left++;
+    while(right>left&&!alpha[y*w+right-1])right--;
+    start[y]=Math.floor(left*width/w);
+    end[y]=Math.ceil(right*width/w);
+  }
+  const nearest=new Uint16Array(width),left=new Uint16Array(width),mix=new Float32Array(width);
+  for(let col=0;col<width;col++) {
+    const source=(col+.5)*w/width;
+    nearest[col]=Math.floor(source);
+    const x=clamp(source-.5,0,w-1);
+    left[col]=Math.floor(x);
+    mix[col]=x-left[col];
+  }
+  return (startY,rows)=>{
+    const output=new Uint8Array(width*rows);
+    for(let row=0;row<rows;row++) {
+      const source=(startY+row+.5)*h/height;
+      const sy=Math.floor(source),base=sy*w;
+      const y=clamp(source-.5,0,h-1);
+      const top=Math.floor(y)*w,bottom=Math.min(top+w,(h-1)*w),fy=y-Math.floor(y);
+      for(let col=start[sy];col<end[sy];col++) {
+        if(!alpha[base+nearest[col]])continue;
+        if(!softness) {output[row*width+col]=255;continue;}
+        const l=left[col],r=Math.min(l+1,w-1),fx=mix[col];
+        const a=alpha[top+l]*(1-fx)+alpha[top+r]*fx;
+        const b=alpha[bottom+l]*(1-fx)+alpha[bottom+r]*fx;
+        output[row*width+col]=Math.round(a*(1-fy)+b*fy);
+      }
+    }
+    return output;
+  };
+}
+
+// Build one mask in the coordinate system of the uploaded PNG. The layer
+// mask uses the opposite polarity. Never feather outside the black region.
+function prepareAlpha(width,height,strokes,percent) {
+  const {width:w,height:h}=frame(width,height);
+  const alpha=gray(w,h,strokes);
+  for(let i=0;i<alpha.length;i++)alpha[i]=255-alpha[i];
+  const softness=clamp(Number(percent),0,70);
+  if(softness)feather(alpha,w,h,softness);
+  const sample=w===width&&h===height ?
+    (startY,rows)=>alpha.slice(startY*w,(startY+rows)*w) :
+    scaledRows(alpha,w,h,width,height,softness);
+  return (startY,rows)=>{
+    if(!Number.isInteger(startY)||!Number.isInteger(rows)||startY<0||rows<1||startY+rows>height)
+      throw new Error("蒙版范围无效。");
+    return sample(startY,rows);
+  };
+}
+function alphaRows(width,height,strokes,percent,startY,rows) {
+  return prepareAlpha(width,height,strokes,percent)(startY,rows);
 }
 function dimensions(bytes) {
   if(bytes.length>=24 && [137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v)) {
@@ -103,37 +212,40 @@ function chunk(type,data) {
   write32(output,output.length-4,crc32(output,4,output.length-4));
   return output;
 }
-function deflateStored(raw) {
-  const blocks=Math.ceil(raw.length/65535);
-  const output=new Uint8Array(2+raw.length+blocks*5+4);
-  output[0]=0x78;output[1]=0x01;
-  let source=0,target=2,a=1,b=0;
-  while(source<raw.length) {
-    const count=Math.min(65535,raw.length-source);
-    output[target++]=source+count===raw.length?1:0;
-    output[target++]=count&255;output[target++]=count>>>8;
-    output[target++]=(~count)&255;output[target++]=((~count)>>>8)&255;
-    output.set(raw.subarray(source,source+count),target);
-    for(let i=source;i<source+count;i++){a=(a+raw[i])%65521;b=(b+a)%65521;}
-    source+=count;target+=count;
+function png(width,height,raw,overlay) {
+  const header=new Uint8Array(13);
+  write32(header,0,width);write32(header,4,height);
+  header[8]=overlay?1:8;
+  header[9]=overlay?3:0;
+  const pieces=[new Uint8Array([137,80,78,71,13,10,26,10]),chunk("IHDR",header)];
+  if(overlay) {
+    const [r,g,b,a]=overlay;
+    pieces.push(chunk("PLTE",new Uint8Array([r,g,b,r,g,b])),chunk("tRNS",new Uint8Array([0,a])));
   }
-  write32(output,target,((b<<16)|a)>>>0);
+  pieces.push(chunk("IDAT",pako.deflate(raw,{level:1})),chunk("IEND",new Uint8Array(0)));
+  const size=pieces.reduce((sum,piece)=>sum+piece.length,0),output=new Uint8Array(size);
+  let offset=0;
+  for(const piece of pieces){output.set(piece,offset);offset+=piece.length;}
   return output;
+}
+function encodeGray(width,height,pixels) {
+  checkGray(width,height,pixels);
+  const raw=new Uint8Array((width+1)*height);
+  for(let y=0;y<height;y++)raw.set(pixels.subarray(y*width,(y+1)*width),y*(width+1)+1);
+  return png(width,height,raw);
+}
+function encodeOverlay(width,height,pixels,color) {
+  checkGray(width,height,pixels);
+  const stride=Math.ceil(width/8)+1,raw=new Uint8Array(stride*height);
+  for(let y=0;y<height;y++) {
+    const offset=y*stride+1;
+    for(let x=0;x<width;x++)if(pixels[y*width+x]<128)raw[offset+(x>>3)]|=128>>(x&7);
+  }
+  return png(width,height,raw,color);
 }
 function encode(sourceBytes,strokes) {
   const source=dimensions(sourceBytes);
-  if(!source.width||!source.height)throw new Error("输入图片尺寸无效。");
-  const scale=Math.min(1,3000/Math.max(source.width,source.height));
-  const width=Math.max(1,Math.round(source.width*scale)),height=Math.max(1,Math.round(source.height*scale));
-  const gray=paint(width,height,strokes,1);
-  const raw=new Uint8Array((width+1)*height);
-  for(let y=0;y<height;y++)raw.set(gray.subarray(y*width,(y+1)*width),y*(width+1)+1);
-  const header=new Uint8Array(13);
-  write32(header,0,width);write32(header,4,height);
-  header[8]=8;header[9]=0;
-  const pieces=[new Uint8Array([137,80,78,71,13,10,26,10]),chunk("IHDR",header),chunk("IDAT",deflateStored(raw)),chunk("IEND",new Uint8Array(0))];
-  const size=pieces.reduce((sum,piece)=>sum+piece.length,0),output=new Uint8Array(size);
-  let offset=0;for(const piece of pieces){output.set(piece,offset);offset+=piece.length;}
-  return output;
+  const {width,height}=frame(source.width,source.height);
+  return encodeGray(width,height,gray(width,height,strokes));
 }
-module.exports={point,raster,alphaRows,dimensions,encode};
+module.exports={point,raster,alphaRows,dimensions,encode,gray,stampSegment,prepareAlpha,frame,encodeGray,encodeOverlay};

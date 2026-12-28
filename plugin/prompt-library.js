@@ -68,18 +68,27 @@ function list(state,tab,mode,query="") {
 // Match a short phrase at the caret, keeping both sides of the draft intact.
 function suggest(state,mode,text,caret=text.length) {
   if (!mode || caret<2 || caret>text.length) return null;
-  const phrase=text.slice(0,caret).split(/[\n\r，。！？；、：,;!?:/]/).pop();
+  // Keep the search bounded while typing in a long draft. One extra
+  // character tells us when the current phrase exceeds the name limit.
+  const phrase=text.slice(Math.max(0,caret-61),caret).split(/[\n\r，。！？；、：,;!?:/]/).pop();
   const clean=s=>s.toLowerCase().replace(/\s+/g,"");
   const term=phrase.replace(/^\s+/,"");
+  if (term.length<2) return null;
   const tokens=[term,term.split(/\s+/).pop()].filter((s,i,a)=>a.indexOf(s)===i && clean(s).length>=2 && s.length<=60);
-  if (!tokens.length) return null;
   const favorites=new Set(state.favorites);
-  const entries=[...state.items,...presets];
+  const entries=[...state.items,...presets].filter(p=>!p.mode || p.mode==="all" || p.mode===mode);
+  // Chinese phrases often have no separating space. Only an entire known
+  // name can match an unseparated suffix; preserve the rest of the sentence.
+  let suffix="";
+  for (const {name} of entries) {
+    if (name.length>=2 && name.length>suffix.length && name.length<term.length &&
+        term.endsWith(name) && /[\u3400-\u9fff]/.test(name)) suffix=name;
+  }
+  if (suffix && !tokens.includes(suffix)) tokens.push(suffix);
   for (const token of tokens) {
     const key=clean(token);
     const matches=[];
     for (const p of entries) {
-      if (p.mode && p.mode!=="all" && p.mode!==mode) continue;
       const name=clean(p.name);
       let weight=name===key ? 100 : name.startsWith(key) ? 80 : name.includes(key) ? 60 : 0;
       if (!weight && p.group && clean(p.group).includes(key)) weight=30;

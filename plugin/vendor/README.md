@@ -13,6 +13,7 @@ Local modifications: UPNG's pako import points to `./pako.js`. The JPEG decoder 
 resampling. It still decodes the JPEG coefficients, with a 384 MB allocation limit set
 by `preview.js`; it does not produce or replace the original image.
 
-Only thumbnails use these codecs. All saved and placed originals remain byte-for-byte
-copies of API output. PNG decoding has a 72 megapixel preflight limit; unsupported or
-larger previews are skipped without discarding their original files.
+The preview path can also inspect decoded pixels for local selection alignment.
+All saved and placed originals remain byte-for-byte copies of API output. PNG
+decoding has a 72 megapixel preflight limit; unsupported or larger previews are
+skipped without discarding their original files.

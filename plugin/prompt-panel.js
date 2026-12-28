@@ -227,11 +227,12 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
   // Keep the suggestion list out of the scroll layout and out of the modal.
   const popup=find("promptSuggestions");
   let results=null, highlighted=-1, composing=null;
-  let watch=null;
+  let watch=null, compositionStarted=false;
   function stopWatching() {
     if (watch) cancelRepeat(watch.timer);
     watch=null;
     composing=null;
+    compositionStarted=false;
   }
   function dismiss() {
     if (results) {
@@ -251,10 +252,16 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
     }
     results.field.setAttribute("aria-activedescendant","promptOption"+index);
   }
+  function positionCaret(field,pos) {
+    // Calling focus() here selects the entire draft in Photoshop.
+    if (field.setSelectionRange) {
+      try { field.setSelectionRange(pos,pos); } catch (_) {}
+    }
+  }
   function accept(index) {
     const match=results;
     dismiss();
-    if (!match || locked || active || isBusy() || match.field.value!==match.text || getMode()!==match.mode) return;
+    if (!match || locked || active || isBusy() || composing || match.field.value!==match.text || getMode()!==match.mode) return;
     const p=match.rows[index];
     if (!p) return;
     if (lib.parameters.test(p.text)) {
@@ -264,11 +271,7 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
     const text=lib.complete(match,p);
     if (watch && watch.field===match.field) watch.value=text;
     match.field.value=text;
-    // Calling focus() here selects the entire draft in Photoshop.
-    if (match.field.setSelectionRange) {
-      const pos=match.start+p.text.length;
-      try { match.field.setSelectionRange(pos,pos); } catch (_) {}
-    }
+    positionCaret(match.field,match.start+p.text.length);
     status("已填入「"+p.name+"」。");
   }
   function showMatches(id) {
@@ -297,6 +300,7 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
     if (count<1 || box.width<80) return;
     match.rows=match.rows.slice(0,count);
     results={...match,field,id,mode,top:box.top,width:box.width,viewport:area.bottom};
+    const menu=results;
     field.setAttribute("aria-expanded","true");
     popup.style.width=box.width+"px";
     popup.style.height=(count*30+8)+"px";
@@ -309,24 +313,60 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
       item.setAttribute("title",p.text);
       el(item,"span","plOptionName",p.name);
       const source=state.favorites.includes(p.id) ? "收藏" : p.mode ? "我的" : p.group;
-      el(item,"span","plSource",source);
+      item.setAttribute("aria-label",p.name+"，"+source);
+      if (box.width>=160) el(item,"span","plSource",source);
       item.addEventListener("mousedown",event=>event.preventDefault());
-      item.addEventListener("click",()=>accept(i));
+      item.addEventListener("click",()=>results===menu && accept(i));
     });
     popup.style.display="block";
   }
-  function keys(field,event) {
-    if (!results || results.field!==field || composing || event.isComposing || event.keyCode===229 ||
-        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    const count=results.rows.length;
-    const key=({27:"Escape",40:"ArrowDown",38:"ArrowUp",13:"Enter"})[event.keyCode] || event.key;
-    if (key==="Escape" || key==="Esc") dismiss();
-    else if (key==="ArrowDown" || key==="Down") mark((highlighted+1)%count);
-    else if (key==="ArrowUp" || key==="Up") mark(highlighted<0 ? count-1 : (highlighted+count-1)%count);
-    else if ((key==="Enter" || key==="Return") && highlighted>=0) {
+  // Some Spectrum text areas commit Return before keyup even when keydown
+  // was cancelled. Only recognize one line break at the original caret.
+  function insertedBreak(match) {
+    const {field,text,end}=match;
+    const value=field.value, extra=value.length-text.length;
+    return (extra===1 || extra===2) && /^\r?\n$/.test(value.slice(end,end+extra)) &&
+      value.slice(0,end)===text.slice(0,end) && value.slice(end+extra)===text.slice(end);
+  }
+  function commitKey(match) {
+    if (results!==match || match.blurred || highlighted<0 || composing || active || locked || isBusy() || getMode()!==match.mode) return;
+    if (insertedBreak(match)) match.field.value=match.text;
+    return accept(highlighted);
+  }
+  function keys(field,event,up=false) {
+    const match=results;
+    if (!match || match.blurred || match.field!==field) return;
+    const code=event.keyCode || event.which;
+    if (composing || event.isComposing || code===229 || event.key==="Process" ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+      if (!up) dismiss();
+      return;
+    }
+    const raw=event.key && event.key!=="Unidentified" ? event.key : event.code;
+    const key=({27:"Escape",40:"ArrowDown",38:"ArrowUp",13:"Enter"})[code] ||
+      ({Esc:"Escape",Down:"ArrowDown",Up:"ArrowUp",Return:"Enter",NumpadEnter:"Enter"})[raw] || raw;
+    if (!key || key==="Unidentified") return;
+    if (field.value!==match.text && !(key==="Enter" && insertedBreak(match))) return dismiss();
+    if (up && (key==="ArrowDown" || key==="ArrowUp")) positionCaret(field,match.end);
+    // Fall back to keyup for native controls that swallow keydown. A normal
+    // down/up pair should advance exactly once, including on key repeat.
+    if (up && match.down===key) { match.down=null; return; }
+    if (!up) match.down=key;
+    if (key==="Escape") dismiss();
+    else if (key==="ArrowDown" || key==="ArrowUp") {
+      const n=match.rows.length;
+      mark(key==="ArrowDown" ? (highlighted+1)%n : highlighted<0 ? n-1 : (highlighted+n-1)%n);
+    } else if (key==="Enter" && highlighted>=0) {
       event.preventDefault();
-      return accept(highlighted);
-    } else { dismiss(); return; }
+      if (up) return commitKey(match);
+      // Let the native edit complete before applying a replacement. A new
+      // draft, different mode or dismissed popup invalidates this callback.
+      match.enter=true;
+      return delay(()=>commitKey(match),0);
+    } else {
+      if (!up) dismiss();
+      return;
+    }
     event.preventDefault();
   }
   function toolbarIcon(bar,id,save) {
@@ -357,11 +397,17 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
     function refresh() {
       if (composing || active || locked || isBusy()) return;
       if (watch && watch.field===field) watch.value=field.value;
+      const match=results;
+      if (match && match.field===field && highlighted>=0 && insertedBreak(match)) {
+        // A newline alone (paste, IME, normal editing) is never consent to
+        // replace text. Wait briefly for an explicit, unmodified Enter key.
+        if (!match.enter) delay(()=>{if(results===match && insertedBreak(match)) dismiss();},180);
+        return;
+      }
       try { showMatches(id); }
-      catch (err) {
+      catch (_) {
         dismiss();
         status("提示词联想暂不可用，请使用词库图标。",true);
-        console.warn("Prompt suggestions:",err.message);
       }
     }
     function observe() {
@@ -372,21 +418,27 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
       },140)};
     }
     field.addEventListener("focus",observe);
-    field.addEventListener("compositionstart",()=>{composing=field;dismiss();});
-    field.addEventListener("compositionend",()=>{composing=null;refresh();});
+    field.addEventListener("compositionstart",()=>{composing=field;compositionStarted=true;dismiss();});
+    field.addEventListener("compositionend",()=>{
+      if (composing!==field) return;
+      composing=null;compositionStarted=false;refresh();
+    });
     field.addEventListener("input",event=>{
       if (event && event.isComposing) { composing=field;dismiss();return; }
-      if (event && event.isComposing===false && composing===field) composing=null;
+      if (!compositionStarted && composing===field) composing=null;
+      if (event && event.inputType==="insertFromPaste") dismiss();
       refresh();
     });
     field.addEventListener("blur",()=>{
       if (watch && watch.field===field) stopWatching();
-      if (composing===field) composing=null;
+      if (composing===field) {composing=null;compositionStarted=false;}
+      if (results && results.field===field) results.blurred=true;
       const previous=results;
       delay(()=>{ if (previous && results===previous) dismiss(); },160);
     });
     field.addEventListener("click",()=>{observe();dismiss();});
-    field.addEventListener("keydown",event=>keys(field,event));
+    field.addEventListener("keydown",event=>keys(field,event),true);
+    field.addEventListener("keyup",event=>keys(field,event,true),true);
   }
   return {
     dismiss() { stopWatching();dismiss(); },
@@ -395,13 +447,6 @@ async function mount({document,fs,status,isBusy,getMode,prefs,delay,repeat,cance
       const box=results.field.getBoundingClientRect();
       const area=find("app").getBoundingClientRect();
       if (box.top!==results.top || box.width!==results.width || area.bottom!==results.viewport) dismiss();
-    },
-    async fromResult(text,mode) {
-      const existing=state.items.find(p=>p.text===text.trim() && p.mode===mode && !p.append);
-      if (existing && state.favorites.includes(existing.id)) return message("该提示词已收藏。");
-      const next=existing ? lib.star(state,existing.id) : lib.save(state,{name:text.trim().slice(0,16),text,mode,append:false});
-      await persist(next);
-      message("已收藏到我的提示词。");
     }
   };
 }

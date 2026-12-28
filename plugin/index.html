@@ -13,7 +13,7 @@
     <button id="modeEdit" class="mode active" aria-pressed="true">图像编辑</button><button id="modeGenerate" class="mode" aria-pressed="false">图像生成</button><button id="modeUpscale" class="mode" aria-pressed="false">智能超清</button>
   </div>
   <div class="group">
-    <div class="sectionHeading"><div class="sectionTitle">参考图</div><button id="clearReference" class="small">清空</button></div>
+    <div class="sectionHeading"><div class="sectionTitle" id="referenceTitle">参考图</div><button id="clearReference" class="small">清空</button></div>
     <button id="useSelection" class="wide">使用选区参考</button>
     <div class="referenceActions"><button id="addReference" title="可混合多选 PNG、JPG、JPEG、WebP、BMP、GIF、TIF、TIFF、HEIC、HEIF">上传图片</button><button id="pasteReference">粘贴图片</button></div>
     <p id="referenceState" class="hint"></p>
@@ -24,16 +24,21 @@
     <sp-textarea id="prompt" placeholder="例如：保持图1背景不变，参考图2的车辆细节修复图1车身。"></sp-textarea>
   </div>
   <div id="editOptions" class="group" style="display:none">
-    <sp-slider id="blendPercent" min="0" max="70" step="1" value="20" value-label="%"><sp-label slot="label">贴回边缘过渡</sp-label></sp-slider>
+    <sp-slider id="blendPercent" min="0" max="70" step="1" value="10" value-label="%"><sp-label slot="label">贴回边缘过渡</sp-label></sp-slider>
   </div>
-  <div id="backgroundOptions" style="display:none"><sp-checkbox id="transparent">透明背景</sp-checkbox></div>
+  <div id="ratioOptions" role="group" aria-label="生成画幅" style="display:none">
+    <div id="ratioBar"></div>
+    <div id="ratioMenu" role="group" aria-label="更多画幅比例" style="display:none"></div>
+  </div>
+  <div id="backgroundOptions" style="display:none"><sp-checkbox id="transparent">透明背景</sp-checkbox><span class="modelName hint">Seedream 5.5</span></div>
   <div id="upscaleOptions" class="group" style="display:none">
     <label>输出分辨率</label>
     <div class="resolution"><button id="res4k" class="active">4K</button><button id="res8k">8K</button></div>
     <sp-slider id="detail" min="0" max="100" step="1" value="35"><sp-label slot="label">细节程度</sp-label></sp-slider>
   </div>
-  <button id="run" class="primary wide">开始图像编辑</button>
-  <button id="resumeUpscale" class="wide" style="display:none">继续查询超清任务</button>
+  <div id="run" class="runControl" role="button" tabindex="0"></div>
+  <div id="upscaleReceipt" class="taskReceipt" style="display:none"></div>
+  <button id="resumeUpscale" class="primary wide" style="display:none">继续查询超清任务</button>
   <button id="discardUpscale" class="wide" style="display:none">放弃查询（不取消服务端任务）</button>
   </div>
   <div id="advancedPanel" style="display:none">
@@ -44,53 +49,74 @@
         <div class="hint">选择一张图片作为输入，结果可置入当前文档。</div>
         <div class="advancedSources"><button id="advancedSelection">使用画布选区</button><button id="advancedUpload" title="可选择 PNG、JPG、JPEG、WebP、BMP、GIF、TIF、TIFF、HEIC、HEIF">上传图片</button><button id="advancedPaste">粘贴图片</button></div>
         <div id="advancedSourceName" class="hint">尚未选择图片</div>
-        <div id="advancedMaskStage" class="advancedMaskStage" style="display:none"><img id="advancedSourcePreview" class="advancedSourcePreview" alt="当前输入图片"><div id="advancedMaskOverlay" class="advancedMaskOverlay" aria-label="局部重绘画笔区域"></div></div>
+        <div id="advancedMaskStage" class="advancedMaskStage" style="display:none"><img id="advancedSourcePreview" class="advancedSourcePreview" alt="当前输入图片"></div>
       </div>
       <div id="inpaintOptions" class="group" style="display:none">
+        <div class="maskSummary">
+          <img id="inpaintThumbnail" class="maskThumbnail" style="display:none" alt="已保存的黑白蒙版">
+          <div class="maskInfo">
+            <button id="inpaintEdit" aria-haspopup="dialog">绘制蒙版</button>
+            <div id="inpaintMaskName" class="hint">黑色重绘，白色保留</div>
+          </div>
+        </div>
+        <sp-slider id="inpaintBlendPercent" min="0" max="70" step="1" value="40" value-label="%"><sp-label slot="label">贴回蒙版柔边</sp-label></sp-slider>
         <div id="inpaintPromptLibrary" class="promptLibrary"></div>
         <sp-textarea id="inpaintPrompt" placeholder="描述需要修改的内容"></sp-textarea>
         <sp-slider id="inpaintDenoise" min="0.05" max="1" step="0.05" value="0.4"><sp-label slot="label">降噪强度</sp-label></sp-slider>
-        <div class="sectionHeading"><div class="sectionTitle">重绘蒙版</div><div class="hint">涂黑处修改</div></div>
-        <sp-slider id="inpaintBrush" min="1" max="30" step="1" value="15"><sp-label slot="label">画笔大小</sp-label></sp-slider>
-        <div class="advancedSources"><button id="inpaintUndo">撤销笔画</button><button id="inpaintClear">清空笔画</button></div>
-        <div id="inpaintMaskName" class="hint">尚未绘制蒙版</div>
       </div>
       <div id="loraOptions" class="group" style="display:none">
-        <div id="loraToggle" class="loraToggle"><sp-checkbox id="inpaintUseLora" checked aria-label="使用 LoRA"></sp-checkbox><span id="loraToggleLabel" class="loraToggleLabel">使用 LoRA</span><span class="helpIcon" tabindex="0" aria-label="支持自定义模型添加，请输入文件名称" title="支持自定义模型添加，请输入文件名称">?</span></div>
-        <div class="loraSelectWrap"><sp-dropdown id="loraSelect" size="m" aria-label="LoRA 模型"><sp-menu id="inpaintLoraList" slot="options"></sp-menu></sp-dropdown></div>
+        <div id="loraHead" class="loraLine">
+          <div id="loraToggle" class="loraToggle"><sp-checkbox id="inpaintUseLora" checked aria-label="使用 LoRA"></sp-checkbox><span id="loraToggleLabel" class="loraToggleLabel">使用 LoRA</span></div>
+          <span id="loraTitle">LoRA</span>
+        </div>
+        <div id="loraSelect" role="button" tabindex="0" aria-expanded="false" aria-controls="inpaintLoraList" aria-label="选择 LoRA"><span id="loraCaption"></span></div>
+        <div id="inpaintLoraList" role="group" aria-label="LoRA 文件名" style="display:none"></div>
         <div id="loraAdd" style="display:none">
+          <div class="hint">输入 RunningHub 工作流中已有的 LoRA 文件名。</div>
           <sp-textfield id="inpaintLoraName" aria-label="LoRA 文件名" placeholder="模型文件名.safetensors"></sp-textfield>
           <div class="advancedSources"><button id="inpaintSaveLora">确认保存</button><button id="loraCancel">取消</button></div>
-          <div class="hint">填写 RunningHub 工作流环境中可用的模型文件名。</div>
         </div>
-        <button id="inpaintRemoveLora" class="small">删除所选模型</button>
       </div>
       <div id="batchOptions" class="group" style="display:none">
         <label for="batchAmount">生成数量</label>
         <sp-dropdown id="batchAmount" size="m"><sp-menu slot="options"><sp-menu-item selected>1</sp-menu-item><sp-menu-item>2</sp-menu-item><sp-menu-item>3</sp-menu-item><sp-menu-item>4</sp-menu-item></sp-menu></sp-dropdown>
       </div>
       <div id="img2imgOptions" class="group" style="display:none"><sp-slider id="img2imgDenoise" min="0.05" max="1" step="0.01" value="0.67"><sp-label slot="label">降噪强度</sp-label></sp-slider></div>
-      <div class="group"><sp-slider id="advancedBlendPercent" min="0" max="70" step="1" value="20" value-label="%"><sp-label id="advancedBlendLabel" slot="label">贴回边缘过渡</sp-label></sp-slider></div>
-      <button id="advancedRun" class="primary wide">开始放大降噪</button>
+      <div class="group" id="advancedBlendGroup"><sp-slider id="advancedBlendPercent" min="0" max="70" step="1" value="10" value-label="%"><sp-label id="advancedBlendLabel" slot="label">贴回边缘过渡</sp-label></sp-slider></div>
+      <div id="advancedRun" class="runControl" role="button" tabindex="0"></div>
       <button id="recoverToggle" class="wide small">按任务 ID 取回结果</button>
       <div id="recoverBox" style="display:none">
         <sp-textfield id="recoverId" aria-label="RunningHub 任务 ID" placeholder="粘贴当前应用的任务 ID"></sp-textfield>
         <button id="recoverRun" class="wide">仅查询并下载</button>
       </div>
-      <button id="advancedResume" class="wide" style="display:none">继续查询任务</button>
+      <div id="advancedReceipt" class="taskReceipt" style="display:none"></div>
+      <button id="advancedResume" class="primary wide" style="display:none">继续查询任务</button>
       <button id="advancedDiscard" class="wide" style="display:none">停止查询</button>
     </div>
   </div>
-  <p id="status" role="status">准备就绪</p>
+  <p id="status" role="status" style="display:none"></p>
   <div id="resultSection" class="group">
-    <div id="historyCount" class="sectionTitle">结果</div>
+    <div class="sectionHeading">
+      <div id="historyCount" class="sectionTitle">结果</div>
+      <button id="manageResults" class="small" style="display:none">清理</button>
+    </div>
     <div id="empty" class="hint">暂无结果</div><div id="history"></div>
   </div>
   <div id="updatePanel" class="updatePanel" style="display:none">
     <span id="updateMessage"></span>
     <button id="openRelease" class="small">查看更新与安装</button>
   </div>
-  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.28</span></div>
-</div><div id="promptSuggestions" role="listbox" aria-label="匹配的提示词"></div></div>
+  <div class="version hint"><span id="versionTrigger" role="button" tabindex="0" aria-label="PS编辑助手版本号">PS编辑助手·AYU·0.8.33</span></div>
+</div>
+<div id="cleanupPanel" style="display:none">
+  <p class="hint" role="status" id="cleanupHint"></p>
+  <div class="cleanupActions">
+    <button id="cleanupAll">全选</button>
+    <button id="cleanupCancel">完成</button>
+    <button id="cleanupConfirm">删除所选</button>
+  </div>
+</div>
+<div id="promptSuggestions" role="listbox" aria-label="匹配的提示词"></div></div>
+<dialog id="maskDialog"></dialog>
 <dialog id="promptDialog"></dialog>
 <script src="main.js"></script></body></html>

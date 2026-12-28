@@ -141,7 +141,7 @@ test("smart-object transform uses the full transparent canvas for placement",()=
   const placed=logic.smartFrame([510,420,1510,420,1510,1220,510,1220]);
   assert.deepEqual(placed,{left:510,top:420,width:1000,height:800});
   assert.deepEqual(logic.framePlacement(placed,{bounds:{left:300,top:400},width:1000,height:500}),
-    {scale:100,left:300,top:250});
+    {scaleX:100,scaleY:100,width:1000,height:800,left:300,top:250});
   assert.equal(logic.smartFrame([0,0,100,2,100,100,0,100]),null);
 });
 test("large selection writes the exact transition in bounded mask tiles",async()=>{

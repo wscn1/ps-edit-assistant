@@ -1,4 +1,5 @@
 "use strict";
+const generation = require("./generation.js");
 const ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/images/generations";
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function encode(bytes) {
@@ -45,6 +46,11 @@ function buildRequest(input) {
   const images = input.images || [];
   if (images.length > 10) throw new Error("最多选择 10 张参考图。");
   const body = { model, prompt, size: input.size, response_format: "b64_json", watermark: !!input.watermark };
+  const aspectRatio = generation.ratio(input.aspectRatio);
+  if (aspectRatio !== "auto") {
+    if (input.family !== "5.5" || input.size !== "2K") throw new Error("当前模型不支持所选画幅。");
+    body.size = generation.SIZES[aspectRatio];
+  }
   if (images.length) body.image = images.length === 1 ? images[0] : images;
   if (input.family === "4.0") body.sequential_image_generation = "disabled";
   else body.output_format = "png";
